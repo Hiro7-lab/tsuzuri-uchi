@@ -72,6 +72,25 @@
     return bonusSteps[(streak / streakStep - 1) % bonusSteps.length];
   }
 
+  // 練習の連続正解。打ち間違いは1つ戻すだけにする。
+  // 戻った分を埋め直しても、受け取り済みの段では追加しない（わざと間違えて得をしないように）。
+  class PracticeStreak {
+    constructor(cfg) { this.cfg = cfg; this.reset(); }
+    reset() { this.count = this.peak = 0; }
+    miss() { if (this.count <= 1) this.reset(); else this.count--; }
+    hit() {
+      if (++this.count <= this.peak) return 0;
+      this.peak = this.count;
+      return streakBonus(this.count, this.cfg);
+    }
+  }
+
+  // 打ちかけの文字が、綴りか別解の途中まで合っているか
+  function onTrack(word, text, lang) {
+    const t = key(text, lang);
+    return accepted(word).some((a) => key(a, lang).startsWith(t));
+  }
+
   // 1 = 易しい、2 = 独語の特殊文字／英語の中くらいの長さ、3 = 長い語
   function level(word, lang) {
     const n = [...word.spelling].length;
@@ -332,7 +351,7 @@
   }
 
   const api = {
-    CONFIG, SPECIAL, clean, bare, judge, markDiff, missType, streakBonus, level, shuffle, buildOrder, firstPractice,
+    CONFIG, SPECIAL, clean, bare, judge, markDiff, missType, streakBonus, PracticeStreak, onTrack, level, shuffle, buildOrder, firstPractice,
     Round, summarize, parseTable, decodeText, parseDelimited, pickColumns, toTsv, splitAlts, importRows, checkRows, rowsToWords,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

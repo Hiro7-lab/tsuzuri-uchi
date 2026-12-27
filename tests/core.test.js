@@ -199,3 +199,22 @@ test('取り込み: 3000行でも確認に時間がかからない', () => {
   assert.ok(C.checkRows(rows, 'en').every((c) => !c.errors.length && !c.warnings.length));
   assert.ok(performance.now() - t < 1000);
 });
+
+test('練習: 打ち間違いは目盛りを1つ戻し、追加の回数が減る', () => {
+  const s = new C.PracticeStreak(), hits = (n) => Array.from({ length: n }, () => s.hit());
+  assert.deepEqual(hits(3), [0, 0, 1000]);
+  s.miss(); assert.equal(s.count, 2);
+  assert.deepEqual(hits(4), [0, 0, 0, 2000]); // 埋め直した3つ目では追加しない
+  s.miss(); s.miss();
+  assert.deepEqual(hits(5), [0, 0, 0, 0, 3000]);
+  s.reset();
+  assert.deepEqual(hits(3), [0, 0, 1000]);
+  for (let i = 0; i < 9; i++) s.miss();
+  assert.equal(s.count, 0);
+});
+
+test('練習: 打ちかけの判定', () => {
+  assert.ok(C.onTrack(en('gray'), 'GRE', 'en') && C.onTrack(en('gray'), 'gra', 'en'));
+  assert.ok(!C.onTrack(en('gray'), 'gro', 'en') && !C.onTrack(en('gray'), 'grayy', 'en'));
+  assert.ok(C.onTrack(de('Straße'), 'Stra', 'de') && !C.onTrack(de('Straße'), 'stra', 'de') && !C.onTrack(de('Straße'), 'Stras', 'de'));
+});

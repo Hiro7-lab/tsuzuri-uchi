@@ -97,7 +97,7 @@
       sel.deck === 'std' && radios('テーマ', 'theme', [...Object.entries(W.THEMES), ['all', 'すべて']], sel.theme, pick('theme'), true),
       h('div', { class: 'modes' },
         h('section', { class: 'panel' }, h('h2', null, '練習'),
-          h('p', null, '見本を見ながら、時間いっぱい打ちます。1語ごとの締切はありません。'),
+          h('p', null, `見本を見ながら、時間いっぱい打ちます。1語${C.CONFIG.questionMs[set.lang] / 1000}秒まで。`),
           h('p', { class: 'sub small' }, isNew
             ? `短い語から始まります。${sel.lang === 'de' ? '3語目で ä・ö・ü・ß の入力も試せます。' : ''}`
             : '短い語から、少しずつ長い語へ進みます。'),
@@ -239,16 +239,46 @@
     const fresh = (word) => ({ word, first: null, outcome: null });
     const items = words.map(fresh);
     const meter = ms && streakMeter();
-    let streak = 0;
-    let n = 0, end = 0, timer = 0; // 時計は最初の1文字で動き出す
+    const streak = new C.PracticeStreak(), limit = C.CONFIG.questionMs[set.lang];
+    let n = 0, end = 0, timer = 0, raf = 0; // 時計は最初の1文字で動き出す
+    let qEnd = 0, reveal = 0, slipped = false; // 1語の締切、正答表示の終わり、今の入力の打ち間違いを数えたか
     const card = postcard(set.lang);
     const sample = h('p', { class: 'sample', lang: set.lang }), msg = h('div', { class: 'msg', 'aria-live': 'polite' });
-    const pos = h('b'), bar = h('i');
-    const box = answerBox(set.lang, submit, () => { if (ms && !end) start(); paint(); });
+    const pos = h('b'), bar = h('i'), qbar = h('i'), qBox = h('div', { class: 'bar qbar' }, qbar);
+    const box = answerBox(set.lang, submit, () => { if (ms && !end) start(); watch(); paint(); });
 
-    function start() { end = performance.now() + ms; timer = setInterval(clock, 100); }
+    function start() {
+      end = performance.now() + ms; qEnd = performance.now() + limit;
+      timer = setInterval(clock, 200); // 画面更新が止まっても締切は進める
+      loop();
+    }
+    function loop() { raf = requestAnimationFrame(loop); clock(); }
+    function lose(all) { if (all) streak.reset(); else streak.miss(); if (meter) meter.set(streak.count); }
+    // 打ち間違えた瞬間に1度だけ数える。消して合う状態に戻したら、次の間違いをまた数える
+    function watch() {
+      const t = C.clean(box.input.value);
+      const slip = !!t && C.judge(items[n].word, t, set.lang).kind !== 'ime' && !C.onTrack(items[n].word, t, set.lang);
+      if (slip && !slipped) lose();
+      slipped = slip;
+    }
+    function late() {
+      const it = items[n];
+      it.outcome = it.first === null ? 'unanswered' : 'wrong';
+      lose(true);
+      reveal = performance.now() + C.CONFIG.revealMs; end += C.CONFIG.revealMs;
+      box.input.readOnly = true; box.input.value = ''; paint();
+      card.el.classList.add('late'); card.move(1);
+      msg.replaceChildren(h('p', { class: 'bad-t' }, '時間切れ　正しい綴り ', h('strong', { lang: set.lang }, withArticle(it.word))));
+    }
     function clock() {
-      const left = end ? Math.max(0, end - performance.now()) : ms;
+      const t = performance.now();
+      if (reveal && t >= reveal) { reveal = 0; box.input.readOnly = false; msg.replaceChildren(); advance(); return; }
+      if (end && !reveal && t >= qEnd && t < end) late();
+      const left = end ? Math.max(0, end - (reveal || t)) : ms;
+      const q = !end ? limit : reveal ? 0 : Math.max(0, Math.min(qEnd - t, left));
+      qbar.style.transform = `scaleX(${q / limit})`;
+      qBox.classList.toggle('low', q < 3000);
+      if (!reveal) card.move(end ? 1 - (qEnd - t) / limit : 0);
       pos.textContent = (left / 1000).toFixed(1);
       bar.style.transform = `scaleX(${Math.min(1, left / ms)})`;
       bar.parentNode.classList.toggle('low', left < 10000);
@@ -272,9 +302,12 @@
     }
     function load() {
       const w = items[n].word;
-      card.load(w); card.extra.append(sample); card.move(0.5);
+      slipped = false;
+      if (end) qEnd = performance.now() + limit;
+      card.load(w); card.extra.append(sample, ...(ms ? [qBox] : []));
       if (ms) clock();
       else {
+        card.move(0.5);
         pos.textContent = `${n + 1} / ${items.length}`;
         bar.style.transform = `scaleX(${n / items.length})`;
       }
@@ -290,12 +323,13 @@
       if (n >= items.length) finish(); else load();
     }
     function submit(text) {
+      if (reveal) return;
       const it = items[n], r = C.judge(it.word, text, set.lang);
       if (r.kind === 'empty') return;
       if (r.kind === 'ime') { msg.replaceChildren(h('p', { class: 'bad-t' }, IME_MSG)); return; }
       if (it.first === null) it.first = C.clean(text);
       if (r.kind === 'wrong') {
-        streak = 0; if (meter) meter.set(0);
+        if (!slipped) lose(); // 打ち足りないまま送った場合
         box.wrong();
         const k = C.missType(it.word.spelling, text);
         msg.replaceChildren(h('p', { class: 'bad-t' }, k === 'case' ? '大文字と小文字が見本と違います。'
@@ -304,8 +338,8 @@
       }
       it.outcome = it.first === C.clean(text) ? 'correct' : 'retry';
       if (meter && it.outcome === 'correct') {
-        const add = C.streakBonus(++streak);
-        end += add; meter.set(streak); meter.add(add);
+        const add = streak.hit();
+        end += add; meter.set(streak.count); meter.add(add);
       }
       card.strike(it.word);
       msg.replaceChildren(h('p', { class: 'good' }, '前の語は正解　', h('strong', { lang: set.lang }, withArticle(it.word))),
@@ -320,11 +354,11 @@
         card.scene,
         h('div', { class: 'desk' }, box.input, box.keys, msg)),
       h('div', { class: 'row' },
-        btn('この語を飛ばす', () => { items[n].outcome = items[n].first === null ? 'unanswered' : 'wrong'; streak = 0; if (meter) meter.set(0); msg.replaceChildren(); advance(); }),
+        btn('この語を飛ばす', () => { if (reveal) return; items[n].outcome = items[n].first === null ? 'unanswered' : 'wrong'; lose(true); msg.replaceChildren(); advance(); }),
         btn('やめる', () => home()), h('span', { class: 'sub small' }, `練習　${LANG[set.lang]}・${set.name}`)),
       keyHelp(set.lang),
-      ms && h('p', { class: 'sub small' }, '時計は最初の1文字を打つと動き出します。'));
-    leave = () => clearInterval(timer);
+      ms && h('p', { class: 'sub small' }, '時計は最初の1文字を打つと動き出します。打ち間違えると、連続正解の目盛りが1つ減ります。'));
+    leave = () => { clearInterval(timer); cancelAnimationFrame(raf); };
     load();
   }
 

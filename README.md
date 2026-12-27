@@ -11,6 +11,7 @@
 | `app/core.js` | 判定、採点、時間、取り込み。調整用の値は先頭の `CONFIG` |
 | `app/words.js` | 標準単語帳（各言語 5テーマ×20語） |
 | `app/ui.js`, `app/style.css` | 画面と保存 |
+| `app/scene.js` | 郵便局の場面、切手、消印の絵（自作の SVG） |
 | `tests/core.test.js` | 確認用テスト。`node --test tests/core.test.js` |
 
 ## 企画書にない点の決めごと

@@ -1,7 +1,7 @@
 // 画面と保存。判定・採点は core.js。
 (function () {
   'use strict';
-  const C = window.Core, W = window.Words;
+  const C = window.Core, W = window.Words, S = window.Scene;
   const $main = document.getElementById('main');
   const $notice = document.getElementById('notice');
   const LANG = { en: '英語', de: 'ドイツ語' };
@@ -44,11 +44,13 @@
     if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); }
   }
 
-  function radios(legend, name, options, value, onpick) {
-    return h('fieldset', null, h('legend', null, legend), h('div', { class: 'opts' }, options.map(([v, label]) =>
+  const pic = (html, cls) => h('span', { class: cls, innerHTML: html });
+
+  function radios(legend, name, options, value, onpick, icons) {
+    return h('fieldset', null, h('legend', null, legend), h('div', { class: icons ? 'opts tiles' : 'opts' }, options.map(([v, label]) =>
       h('label', { class: 'opt' },
         h('input', { type: 'radio', name, value: v, checked: v === value, onchange: () => onpick(v) }),
-        h('span', null, label)))));
+        h('span', null, icons && pic(S.icon(v)), label)))));
   }
 
   // ---- 選択中の出題セット ----
@@ -81,10 +83,12 @@
     const count = Math.min(set.words.length, isNew ? 3 : 10);
 
     show(
-      h('h1', null, '日本語を見て、綴りを打つ'),
-      radios('言語', 'lang', Object.entries(LANG), sel.lang, pick('lang')),
-      radios('単語帳', 'deck', [['std', '標準単語帳'], ...decks.map((d) => [d.id, `${d.name}（${d.words.length}語）`])], sel.deck, pick('deck')),
-      sel.deck === 'std' && radios('テーマ', 'theme', [...Object.entries(W.THEMES), ['all', 'すべて']], sel.theme, pick('theme')),
+      h('div', { class: 'scene hero' }, pic(S.back),
+        h('div', { class: 'card' }, h('span', { class: 'stamp l1' }, pic(S.icon('all'))),
+          h('h1', null, 'つづり打ち'), h('p', null, 'はがきが発送されるまでに、日本語の綴りを打つ。'), pic(S.postmark, 'pm'))),
+      h('div', { class: 'pair' }, radios('言語', 'lang', Object.entries(LANG), sel.lang, pick('lang')),
+      radios('単語帳', 'deck', [['std', '標準単語帳'], ...decks.map((d) => [d.id, `${d.name}（${d.words.length}語）`])], sel.deck, pick('deck'))),
+      sel.deck === 'std' && radios('テーマ', 'theme', [...Object.entries(W.THEMES), ['all', 'すべて']], sel.theme, pick('theme'), true),
       h('div', { class: 'modes' },
         h('section', { class: 'panel' }, h('h2', null, '練習'),
           h('p', null, '見本を見ながら1語ずつ打ちます。時間制限はありません。'),
@@ -110,6 +114,44 @@
   const hintOf = (w) => [w.pos, w.note].filter(Boolean).join('／');
   const withArticle = (w) => (w.article ? `${w.article} ${w.spelling}` : w.spelling);
   const altText = (w) => (w.alts && w.alts.length ? `別解: ${w.alts.join('、')}` : '');
+
+  // 難しさごとの切手（core.js の level と同じ分け方）
+  const LEVELS = { en: ['5字まで', '6〜7字', '8字以上'], de: ['基本', '特殊文字', '9字以上'] };
+
+  // はがき。帯の上を左から右の発送口へ動く。
+  function postcard(lang) {
+    const prompt = h('p', { class: 'prompt', 'aria-live': 'polite' }), hint = h('p', { class: 'hint' });
+    const stamp = h('span', { class: 'stamp' }), extra = h('div', { class: 'extra', lang });
+    const el = h('div', { class: 'card' }, stamp, hint, prompt, extra);
+    const lane = h('div', { class: 'lane' }, el);
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    return {
+      el, prompt, hint, extra,
+      scene: h('div', { class: 'scene' }, pic(S.back), h('div', { class: 'slot' }, h('span', null, '発送口')), lane),
+      load(w) {
+        prompt.textContent = w.prompt; hint.textContent = hintOf(w);
+        stamp.className = 'stamp l' + C.level(w, lang);
+        stamp.innerHTML = S.icon(w.theme || 'all');
+        extra.replaceChildren(); el.classList.remove('late');
+      },
+      move(p) { el.style.transform = calm.matches ? '' : `translateX(${(lane.clientWidth - el.offsetWidth) * Math.min(1, Math.max(0, p))}px)`; },
+      // 正解したはがきの写しに消印を押して送り出す
+      strike(word) {
+        if (calm.matches) return;
+        const g = el.cloneNode(true);
+        g.setAttribute('aria-hidden', 'true');
+        g.classList.add('sent');
+        g.style.left = `${new DOMMatrix(getComputedStyle(el).transform).m41}px`;
+        g.style.transform = '';
+        g.querySelector('.prompt').className = 'ghost-t';
+        g.querySelector('.hint').className = '';
+        g.querySelector('.extra').replaceChildren(h('b', null, withArticle(word)));
+        g.append(pic(S.postmark, 'pm'));
+        g.addEventListener('animationend', (e) => { if (e.target === g) g.remove(); });
+        lane.append(g);
+      },
+    };
+  }
 
   function answerBox(lang, onsubmit, oninput) {
     const input = h('input', {
@@ -167,7 +209,7 @@
     const log = openLog(set, '練習');
     const items = words.map((word) => ({ word, first: null, outcome: null }));
     let n = 0;
-    const prompt = h('p', { class: 'prompt' }), hint = h('p', { class: 'hint' });
+    const card = postcard(set.lang);
     const sample = h('p', { class: 'sample', lang: set.lang }), msg = h('div', { class: 'msg', 'aria-live': 'polite' });
     const pos = h('b'), bar = h('i');
     const box = answerBox(set.lang, submit, paint);
@@ -181,7 +223,7 @@
     }
     function load() {
       const w = items[n].word;
-      prompt.textContent = w.prompt; hint.textContent = hintOf(w);
+      card.load(w); card.extra.append(sample); card.move(0.5);
       pos.textContent = `${n + 1} / ${items.length}`;
       bar.style.transform = `scaleX(${n / items.length})`;
       box.input.value = ''; paint(); box.input.focus();
@@ -202,14 +244,16 @@
         return;
       }
       it.outcome = it.first === C.clean(text) ? 'correct' : 'retry';
+      card.strike(it.word);
       msg.replaceChildren(h('p', { class: 'good' }, '前の語は正解　', h('strong', { lang: set.lang }, withArticle(it.word))),
         altText(it.word) && h('p', { class: 'sub small' }, altText(it.word)));
       advance();
     }
     show(
-      h('div', { class: 'status' }, h('span', null, `練習　${LANG[set.lang]}・${set.name}`), pos),
-      h('div', { class: 'bar' }, bar),
-      h('div', { class: 'word' }, prompt, hint, sample, box.input, box.keys, msg),
+      h('div', { class: 'stage' },
+        h('div', { class: 'hud' }, h('div', { class: 'status' }, h('span', null, `練習　${LANG[set.lang]}・${set.name}`), pos), h('div', { class: 'bar' }, bar)),
+        card.scene,
+        h('div', { class: 'desk' }, box.input, box.keys, msg)),
       h('div', { class: 'row' },
         btn('この語を飛ばす', () => { items[n].outcome = items[n].first === null ? 'unanswered' : 'wrong'; msg.replaceChildren(); advance(); }),
         btn('やめる', () => home())),
@@ -221,9 +265,16 @@
   function challenge(set, immediately) {
     const round = new C.Round({ words: set.words, lang: set.lang });
     let log = null, raf = 0, timer = 0, shown = null;
-    const secs = h('b'), score = h('b'), bonusNote = h('span', { class: 'good' });
+    const secs = h('b'), score = h('b');
+    const step = C.CONFIG.streakStep, sec = C.CONFIG.bonusMs / 1000, maxSec = C.CONFIG.maxBonusMs / 1000;
+    const pips = Array.from({ length: step }, () => h('i')), meterText = h('span');
+    const meter = h('div', { class: 'meter' }, h('span', null, '連続正解'), h('span', { class: 'pips' }, pips), meterText);
+    const got = [0, 0, 0], counts = got.map(() => h('b', null, '0'));
+    const tally = h('div', { class: 'tally' }, LEVELS[set.lang].map((t, i) =>
+      h('span', null, h('span', { class: `stamp l${i + 1}` }, pic(S.icon('all'))), t, ' ×', counts[i])),
+      h('span', { class: 'total' }, score, ' 点'));
     const bar = h('i'), qbar = h('i'), barBox = h('div', { class: 'bar' }, bar), qBox = h('div', { class: 'bar qbar' }, qbar);
-    const prompt = h('p', { class: 'prompt', 'aria-live': 'polite' }), hint = h('p', { class: 'hint' });
+    const card = postcard(set.lang);
     const msg = h('div', { class: 'msg', 'aria-live': 'polite' });
     const box = answerBox(set.lang, submit);
     const now = () => performance.now();
@@ -251,17 +302,23 @@
       barBox.classList.toggle('low', r.round < 10000);
       qbar.style.transform = `scaleX(${r.question / C.CONFIG.questionMs[set.lang]})`;
       qBox.classList.toggle('low', r.question < 3000);
+      const full = round.bonus >= C.CONFIG.maxBonusMs;
+      const lit = full ? step : round.streak % step;
+      pips.forEach((p, i) => { p.className = i < lit ? 'on' : ''; });
+      meterText.textContent = full ? `延長は上限の＋${maxSec}秒` : `あと${step - lit}問で＋${sec}秒`;
       if (round.phase === 'reveal' && !box.input.readOnly) {
         box.input.readOnly = true; box.input.value = '';
-        msg.replaceChildren(h('p', { class: 'bad-t' }, '時間切れ　正しい綴り '),
-          h('p', null, h('strong', { lang: set.lang }, withArticle(round.current.word))));
+        msg.replaceChildren(h('p', { class: 'bad-t' }, '時間切れ　正しい綴り ', h('strong', { lang: set.lang }, withArticle(round.current.word))));
+        card.extra.replaceChildren(h('b', null, withArticle(round.current.word)));
+        card.el.classList.add('late'); card.move(1);
       }
       if (round.phase === 'question' && shown !== round.current) {
         if (box.input.readOnly) { box.input.readOnly = false; msg.replaceChildren(); }
         shown = round.current;
-        prompt.textContent = shown.word.prompt; hint.textContent = hintOf(shown.word);
+        card.load(shown.word); card.extra.append(qBox);
         box.input.value = ''; box.input.classList.remove('ng'); box.input.focus();
       }
+      if (round.phase === 'question') card.move(1 - (round.questionEnd - t) / C.CONFIG.questionMs[set.lang]);
     }
     function submit(text) {
       if (round.phase === 'ready') { begin(); return; }
@@ -269,10 +326,12 @@
       if (r.kind === 'ime') msg.replaceChildren(h('p', { class: 'bad-t' }, IME_MSG));
       if (r.kind === 'wrong') { box.wrong(); msg.replaceChildren(h('p', { class: 'bad-t' }, 'ちがいます。時間内なら打ち直せます。')); }
       if (r.kind === 'correct') {
+        card.strike(r.word);
+        const lv = C.level(r.word, set.lang) - 1;
+        counts[lv].textContent = ++got[lv];
         msg.replaceChildren(h('p', { class: 'good' }, '前の語は正解　', h('strong', { lang: set.lang }, withArticle(r.word)),
           r.bonus ? `　連続正解で＋${r.bonus / 1000}秒` : ''),
           altText(r.word) && h('p', { class: 'sub small' }, altText(r.word)));
-        bonusNote.textContent = round.bonus ? `延長 ＋${round.bonus / 1000}秒` : '';
       }
       frame();
     }
@@ -285,16 +344,19 @@
     }
 
     show(
-      h('div', { class: 'status' }, h('span', null, '残り ', secs, ' 秒　', bonusNote), h('span', null, score, ' 点')),
-      barBox,
-      h('div', { class: 'word' }, prompt, hint, qBox, box.input, box.keys, msg),
-      h('div', { class: 'row' }, btn('やめる', () => home()), h('span', { class: 'sub small' }, `${LANG[set.lang]}・${set.name}`)),
+      h('div', { class: 'stage' },
+        h('div', { class: 'hud' }, h('div', { class: 'status' }, h('span', null, '残り ', secs, ' 秒'), meter), barBox),
+        card.scene,
+        h('div', { class: 'desk' }, box.input, box.keys, msg),
+        tally),
+      h('div', { class: 'row' }, btn('最初からやり直す', () => challenge(set, true)), btn('やめる', () => home()), h('span', { class: 'sub small' }, `${LANG[set.lang]}・${set.name}`)),
       keyHelp(set.lang));
     leave = () => { cancelAnimationFrame(raf); clearInterval(timer); };
     if (immediately) begin();
     else {
-      prompt.textContent = '準備ができたら Enter';
-      hint.textContent = '入力欄で Enter を押すと始まります';
+      card.load({ prompt: '準備ができたら Enter', spelling: '', note: 'スペースキーでも始まります' });
+      meterText.textContent = `あと${step}問で＋${sec}秒`;
+      box.input.addEventListener('keydown', (e) => { if (e.key === ' ' && round.phase === 'ready') { e.preventDefault(); begin(); } });
       secs.textContent = (C.CONFIG.roundMs / 1000).toFixed(1); score.textContent = '0';
       msg.append(btn('はじめる', () => submit(''), 'main'));
       box.input.focus();
@@ -323,9 +385,18 @@
     const go = ch ? btn('もう一度チャレンジ', () => challenge(set, true), 'main')
       : btn('同じ単語帳でチャレンジ', () => challenge(set, false), 'main');
 
+    const stamps = [1, 2, 3].map((l) => items.filter((i) => /correct|retry/.test(i.outcome) && C.level(i.word, set.lang) === l).length);
+    const word = !(s.correct + s.retry) ? 'まずは練習で綴りを確かめましょう。'
+      : s.rate >= 0.9 ? 'ほぼ一度で書けています。長い語の多いテーマにも挑戦できます。'
+        : s.rate >= 0.6 ? '半分以上を一度で書けました。残りを打ち直せば、さらに伸びます。'
+          : s.unanswered > s.wrong + s.retry ? '思い出すのに時間がかかっています。下の語を打ち直すと早くなります。'
+            : '綴りの細かい違いが多めです。赤い文字を見て打ち直しましょう。';
+
     show(
       h('h1', null, ch ? (ch.isBest ? '自己ベスト更新' : 'チャレンジの結果') : '練習の結果'),
-      h('p', { class: 'sub' }, `${LANG[set.lang]}・${set.name}`),
+      h('p', null, word, h('span', { class: 'sub small' }, `　${LANG[set.lang]}・${set.name}`)),
+      ch && h('div', { class: 'tally won' }, '集めた切手', LEVELS[set.lang].map((t, i) =>
+        h('span', null, h('span', { class: `stamp l${i + 1}` }, pic(S.icon('all'))), t, ' ×', h('b', null, stamps[i])))),
       h('div', { class: 'panel score' },
         ch && h('div', { class: 'big' }, '得点', h('b', null, ch.score)),
         h('div', null, '初回正解率', h('b', null, `${Math.round(s.rate * 100)}%`), h('span', { class: 'sub small' }, `${s.correct} / ${s.presented}問`)),

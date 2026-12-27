@@ -1,0 +1,16 @@
+{
+  "name": "つづり打ち",
+  "short_name": "つづり打ち",
+  "description": "英語・ドイツ語の単語タイピング",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#eaf0f1",
+  "theme_color": "#12384a",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

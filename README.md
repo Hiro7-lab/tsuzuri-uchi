@@ -13,6 +13,7 @@
 | `app/ui.js`, `app/style.css` | 画面と保存 |
 | `app/files.js` | 単語帳ファイル（xlsx / CSV / TSV / TXT）の読み込み。外部には送信しない |
 | `app/scene.js` | 郵便局の場面、切手、消印の絵（自作の SVG） |
+| `app/icon*`, `app/apple-touch-icon.png`, `app/manifest.webmanifest` | アイコン（自作）と、アプリとして追加するときの設定 |
 | `tests/core.test.js` | 確認用テスト。`node --test tests/core.test.js` |
 
 ## 企画書にない点の決めごと

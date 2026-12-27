@@ -171,3 +171,31 @@ test('取り込み: 見出し行・空欄・重複・冠詞・別解', () => {
   assert.match(C.checkRows(C.importRows('借りる\tborrow\n借りる\trent', 'en'), 'en')[1].warnings[0], /同じお題/);
   assert.deepEqual(C.parseTable('"a\n""b"""\tc'), [['a "b"', 'c']]);
 });
+
+test('ファイル取り込み: 文字コードと区切り文字', () => {
+  const sjis = Uint8Array.from([0x8a, 0x44, 0x90, 0x46, 0x2c, 0x67, 0x72, 0x61, 0x79]); // 灰色,gray
+  assert.deepEqual(C.decodeText(sjis), { text: '灰色,gray', sjis: true });
+  assert.deepEqual(C.decodeText(Buffer.from('\ufeff通り,Straße')), { text: '通り,Straße', sjis: false });
+  assert.equal(C.decodeText(Buffer.from('\ufeff通り\tStraße', 'utf16le')).text, '通り\tStraße');
+  assert.deepEqual(C.parseDelimited('灰色,"gray,grey"\n犬,dog'), [['灰色', 'gray,grey'], ['犬', 'dog']]);
+  assert.deepEqual(C.parseDelimited('犬;Hund\n家;Haus'), [['犬', 'Hund'], ['家', 'Haus']]);
+});
+
+test('ファイル取り込み: 列の選択', () => {
+  const pick = (s) => { const r = C.pickColumns(C.parseDelimited(s)); return r && [r.prompt, r.spelling, r.rows]; };
+  assert.deepEqual(pick('犬,dog\n猫,cat'), [0, 1, [['犬', 'dog'], ['猫', 'cat']]]);
+  assert.deepEqual(pick('No,単語,品詞,意味\n1,dog,名詞,犬\n2,run,動詞,走る'), [3, 1, [['犬', 'dog'], ['走る', 'run']]]);
+  assert.deepEqual(pick('1,dog,名詞,犬\n2,cat,名詞,猫\n3,run,動詞,走る\n4,sun,名詞,太陽'),
+    [3, 1, [['犬', 'dog'], ['猫', 'cat'], ['走る', 'run'], ['太陽', 'sun']]]);
+  assert.deepEqual(pick('der,Hund,犬\ndas,Haus,家\n,laufen,走る')[2], [['犬', 'der Hund'], ['家', 'das Haus'], ['走る', 'laufen']]);
+  assert.deepEqual(pick('英語,English\n犬,dog')[2].length, 2);
+  assert.equal(pick('dog\ncat'), null);
+  assert.deepEqual(C.parseTable(C.toTsv([['"a" b', 'c']])), [['"a" b', 'c']]);
+});
+
+test('取り込み: 3000行でも確認に時間がかからない', () => {
+  const rows = C.importRows(Array.from({ length: 3000 }, (_, i) => `語${i}\t${[...String(i)].map((d) => 'abcdefghij'[d]).join('')}`).join('\n'), 'en');
+  const t = performance.now();
+  assert.ok(C.checkRows(rows, 'en').every((c) => !c.errors.length && !c.warnings.length));
+  assert.ok(performance.now() - t < 1000);
+});

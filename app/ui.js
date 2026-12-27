@@ -133,7 +133,7 @@
       el, prompt, hint, extra,
       scene: h('div', { class: 'scene' }, pic(S.back), h('div', { class: 'slot' }, h('span', null, '発送口')), lane),
       load(w) {
-        prompt.textContent = w.prompt; hint.textContent = hintOf(w);
+        prompt.textContent = w.prompt; prompt.classList.toggle('long', w.prompt.length > 16); hint.textContent = hintOf(w);
         stamp.className = 'stamp l' + C.level(w, lang);
         stamp.innerHTML = S.icon(w.theme || 'all');
         extra.replaceChildren(); el.classList.remove('late');
@@ -147,7 +147,7 @@
         g.classList.add('sent');
         g.style.left = `${new DOMMatrix(getComputedStyle(el).transform).m41}px`;
         g.style.transform = '';
-        g.querySelector('.prompt').className = 'ghost-t';
+        g.querySelector('.prompt').classList.replace('prompt', 'ghost-t');
         g.querySelector('.hint').className = '';
         g.querySelector('.extra').replaceChildren(h('b', null, withArticle(word)));
         g.append(pic(S.postmark, 'pm'));
@@ -488,7 +488,7 @@
     show(
       h('h1', null, '自分の単語帳'),
       h('p', null, '保存先はこのブラウザの中だけです。閲覧データを消去すると単語帳も消えます。元の表は残しておいてください。'),
-      h('div', { class: 'row' }, btn('表から取り込む', () => importPage(), 'main'), btn('開始画面へ', () => home())),
+      h('div', { class: 'row' }, btn('ファイル・表から取り込む', () => importPage(), 'main'), btn('開始画面へ', () => home())),
       data.decks.length
         ? h('div', { class: 'panel scroll' }, h('table', null, h('tbody', null, data.decks.map((d) => h('tr', null,
           h('td', null, h('b', null, d.name), h('div', { class: 'sub small' }, `${LANG[d.lang]}・${d.words.length}語`)),
@@ -504,26 +504,65 @@
               delete data.bests[`${d.lang}|${d.id}`];
               save(); decksPage();
             }, 'danger'))))))))
-        : h('p', { class: 'panel' }, 'まだ単語帳がありません。Excel や Google スプレッドシートの表を貼り付けて作れます。'));
+        : h('p', { class: 'panel' }, 'まだ単語帳がありません。Excel や CSV のファイルを選ぶか、表を貼り付けて作れます。'));
   }
 
   function importPage(draft) {
-    const d = draft || { lang: sel.lang, name: '', text: '' };
+    const d = draft || { lang: sel.lang, name: '', text: '', file: null };
+    let file = d.file; // 読み込んだファイル { name, sheets, at, sjis }
     const err = h('p', { class: 'bad-t', role: 'alert' });
     const name = h('input', { class: 'text', id: 'dn', type: 'text', value: d.name, maxLength: 40 });
     const area = h('textarea', { id: 'dt', value: d.text, spellcheck: false, placeholder: d.lang === 'de' ? 'りんご\tApfel\n通り\tStraße' : '灰色\tgray\n借りる\tborrow' });
+    const info = h('div', { role: 'status' });
+    const picker = h('input', {
+      type: 'file', accept: '.xlsx,.xlsm,.csv,.tsv,.txt', hidden: true, id: 'df',
+      onchange: () => { if (picker.files[0]) open(picker.files[0]); picker.value = ''; },
+    });
+    async function open(f) {
+      err.textContent = ''; info.replaceChildren(h('p', { class: 'sub' }, '読み込んでいます…'));
+      try {
+        const got = await window.Files.read(f);
+        const auto = file && file.base;
+        file = { ...got, name: f.name, base: f.name.replace(/\.[^.]+$/, '').slice(0, 40) };
+        file.at = Math.max(0, got.sheets.findIndex((s) => C.pickColumns(s.rows)));
+        if (!name.value.trim() || name.value === auto) name.value = file.base;
+        fill();
+      } catch (e) { info.replaceChildren(); err.textContent = e.userMessage || 'ファイルを読み込めませんでした。壊れていないか確認してください。'; }
+    }
+    function fill() {
+      const got = C.pickColumns(file.sheets[file.at].rows);
+      area.value = got ? C.toTsv(got.rows) : '';
+      err.textContent = got ? '' : '「お題」と「綴り」の2列が見つかりません。別のシートかファイルを選んでください。';
+      file.used = got && `${got.rows.length}行を読み込みました。${got.prompt + 1}列目をお題、${got.spelling + 1}列目を綴りにしています。`;
+      describe();
+    }
+    function describe() {
+      if (!file) return;
+      info.replaceChildren(h('p', null, h('b', null, file.name), file.used && `　${file.used}`),
+        ...(file.sheets.length > 1 ? [h('label', null, 'シート ', h('select', { class: 'text sheet', onchange: (e) => { file.at = Number(e.target.value); fill(); } },
+          file.sheets.map((s, i) => h('option', { value: i, selected: i === file.at }, s.name))))] : []),
+        ...(file.sjis && d.lang === 'de' ? [h('p', { class: 'bad-t' }, 'このCSVの文字コード（Shift_JIS）では ä・ö・ü・ß が保存できず、別の文字に変わっている場合があります。Excelファイル（.xlsx）か「CSV UTF-8」で保存したものを使ってください。')] : []));
+    }
+    const drop = h('div', {
+      class: 'field drop',
+      ondragover: (e) => { e.preventDefault(); drop.classList.add('over'); },
+      ondragleave: () => drop.classList.remove('over'),
+      ondrop: (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) open(e.dataTransfer.files[0]); },
+    }, h('div', { class: 'row' }, btn('ファイルを選ぶ', () => picker.click()), h('span', { class: 'sub small' }, 'Excel（.xlsx）、CSV、TSV、TXT。ここにドラッグしても読み込めます。')), picker, info);
+    describe();
     show(
-      h('h1', null, '表から取り込む'),
-      radios('言語', 'dlang', Object.entries(LANG), d.lang, (v) => importPage({ lang: v, name: name.value, text: area.value })),
+      h('h1', null, 'ファイル・表から取り込む'),
+      radios('言語', 'dlang', Object.entries(LANG), d.lang, (v) => importPage({ lang: v, name: name.value, text: area.value, file })),
+      drop,
       h('div', { class: 'field' }, h('label', { htmlFor: 'dn' }, '単語帳の名前'), name),
-      h('div', { class: 'field' }, h('label', { htmlFor: 'dt' }, '「日本語のお題」「打つ綴り」の2列を貼り付け'), area,
+      h('div', { class: 'field' }, h('label', { htmlFor: 'dt' }, 'または「日本語のお題」「打つ綴り」の2列を貼り付け'), area,
         h('p', { class: 'sub small' }, '表計算で2列を選んでコピーし、ここに貼り付けてください。綴りは1語ずつです。語義や別解は次の画面で足せます。')),
       err,
       h('div', { class: 'row' }, btn('内容を確認する', () => {
         const rows = C.importRows(area.value, d.lang);
         if (!name.value.trim()) { err.textContent = '単語帳の名前を入力してください。'; name.focus(); return; }
-        if (!rows.length) { err.textContent = '表を貼り付けてください。'; area.focus(); return; }
-        previewPage({ lang: d.lang, name: name.value.trim(), text: area.value, rows });
+        if (!rows.length) { err.textContent = 'ファイルを選ぶか、表を貼り付けてください。'; area.focus(); return; }
+        previewPage({ lang: d.lang, name: name.value.trim(), text: area.value, file, rows });
       }, 'main'), btn('やめる', decksPage)));
   }
 
@@ -560,12 +599,16 @@
       checks.forEach((c, i) => {
         const on = rows[i].include;
         if (on && c.errors.length) blocked++;
+        const state = JSON.stringify([on, c]);
+        if (trs[i].state === state) return; // 変わった行だけ描き直す
+        trs[i].state = state;
         trs[i].tr.className = on ? '' : 'off';
         trs[i].st.replaceChildren(...c.errors.map((t) => h('div', { class: 'bad-t' }, t)), ...c.warnings.map((t) => h('div', null, t)),
           ...(on ? [] : [h('div', { class: 'sub' }, '保存しません')]),
           ...(on && !c.errors.length && !c.warnings.length ? [h('div', { class: 'good' }, 'OK')] : []));
       });
-      total.textContent = `${rows.length}行のうち${rows.filter((r) => r.include).length}語を保存します。` + (blocked ? `直すか、チェックを外す行が${blocked}行あります。` : '');
+      const sum = `${rows.length}行のうち${rows.filter((r) => r.include).length}語を保存します。` + (blocked ? `直すか、チェックを外す行が${blocked}行あります。` : '');
+      if (total.textContent !== sum) total.textContent = sum;
     }
     function store() {
       const n = name.value.trim();
@@ -591,7 +634,7 @@
       err,
       h('div', { class: 'row' }, btn('この内容で保存', store, 'main'),
         btn('お題と綴りの列を入れ替える', () => previewPage({ ...d, name: name.value, rows: rows.map((r) => ({ ...r, prompt: r.spelling, spelling: r.prompt })) })),
-        btn('戻る', () => (d.id ? decksPage() : importPage({ lang, name: name.value, text: d.text })))));
+        btn('戻る', () => (d.id ? decksPage() : importPage({ lang, name: name.value, text: d.text, file: d.file })))));
     sync();
   }
 

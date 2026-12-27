@@ -101,6 +101,7 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 700; }
   border: 8px solid transparent; border-radius: 5px; box-shadow: 0 8px 0 -2px rgba(0, 0, 0, .18); }
 .card .hint { min-height: 3.1em; margin-right: 66px; color: var(--sub); font-size: 15px; line-height: 1.5; }
 .card .prompt, .ghost-t { font-size: clamp(24px, 6vw, 32px); font-weight: 700; line-height: 1.25; text-wrap: balance; }
+.card .prompt.long, .ghost-t.long { font-size: clamp(18px, 5vw, 22px); }
 .card .extra { margin-top: 6px; }
 .card .extra b { font: 700 24px/1.2 var(--type); }
 .card.late { filter: saturate(.55); }
@@ -172,7 +173,12 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent);
 .field label { font-weight: 700; }
 .text, textarea { width: 100%; padding: 8px 10px; border: 1px solid #8397a0; border-radius: 6px; background: #fff; }
 textarea { min-height: 190px; resize: vertical; tab-size: 16; }
-.edit { min-width: 860px; }
+.edit { min-width: 860px; table-layout: fixed; }
+.scroll:has(> .edit) { max-height: 70vh; overflow: auto; padding-top: 0; } /* 高さを限らないと、行数が多いとき1文字ごとに表全体が描き直されて重い */
+.edit thead th { position: sticky; top: 0; z-index: 1; background: var(--card); padding-top: 14px; }
+.edit th:nth-child(-n+2) { width: 52px; }
+.edit th:nth-child(7) { width: 100px; }
+.edit th:last-child { width: 190px; }
 .edit td { padding: 6px; }
 .edit select { min-width: 84px; }
 .edit tr.off .text { opacity: .5; }
@@ -184,3 +190,6 @@ textarea { min-height: 190px; resize: vertical; tab-size: 16; }
   .hero .pm { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .answer.ng { animation: none; } }
+.drop { padding: 14px; border: 2px dashed var(--line); border-radius: 8px; background: var(--card); }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.sheet { width: auto; max-width: 100%; }

@@ -202,7 +202,7 @@
   // ---- 取り込み ----
 
   // Excel / Google スプレッドシートの貼り付け（タブ区切り、"..." 囲みあり）
-  function parseTable(text) {
+  function parseTable(text, sep = '\t') {
     const rows = [];
     let row = [], cell = '', quoted = false;
     const s = String(text).replace(/\r\n?/g, '\n');
@@ -213,7 +213,7 @@
         else if (c === '"') quoted = false;
         else cell += c;
       } else if (c === '"' && cell === '') quoted = true;
-      else if (c === '\t') { row.push(cell); cell = ''; }
+      else if (c === sep) { row.push(cell); cell = ''; }
       else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
       else cell += c;
     }
@@ -221,6 +221,55 @@
     rows.push(row);
     return rows.map((r) => r.map((c) => c.replace(/\s+/g, ' ').trim())).filter((r) => r.some(Boolean));
   }
+
+  // CSV などの文字コード。日本語版 Excel の「CSV」は Shift_JIS、「Unicode テキスト」は UTF-16 になる。
+  function decodeText(bytes) {
+    const as = (enc, fatal) => new TextDecoder(enc, { fatal }).decode(bytes);
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: as('utf-16le'), sjis: false };
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: as('utf-16be'), sjis: false };
+    try { return { text: as('utf-8', true), sjis: false }; }
+    catch (e) { return { text: as('shift_jis'), sjis: true }; }
+  }
+
+  // 区切り文字は、2列以上に分かれる行が最も多いものを採る。
+  function parseDelimited(text) {
+    const wide = (rows) => rows.filter((r) => r.length > 1).length;
+    return ['\t', ',', ';'].map((sep) => parseTable(text, sep)).reduce((a, b) => (wide(b) > wide(a) ? b : a));
+  }
+
+  const HEAD_PROMPT = /^(日本語|日本語のお題|お題|意味|和訳|訳|日本語訳|japanese|meaning)$/i;
+  const HEAD_SPELL = /^(綴り|つづり|打つ綴り|スペル|単語|英単語|独単語|英語|独語|ドイツ語|word|spelling|english|german|deutsch|wort)$/i;
+
+  // 表から「お題」と「綴り」の列を選ぶ。見出しがあれば見出し、なければ中身で決める。
+  function pickColumns(table) {
+    const width = Math.max(0, ...table.map((r) => r.length));
+    if (width < 2) return null;
+    const cols = Array.from({ length: width }, (_, i) => i);
+    const isArt = (s) => /^(der|die|das)$/.test(s || '');
+    const headAt = (re) => (table[0] || []).findIndex((c) => re.test(c));
+    let prompt = headAt(HEAD_PROMPT), spelling = headAt(HEAD_SPELL), body = table;
+    if (prompt >= 0 && spelling >= 0) body = table.slice(1);
+    else {
+      // 品詞のように同じ値が並ぶ列を避けるため、異なる値の数で比べる
+      const pick = (ok, not) => {
+        const n = cols.map((c) => (c === not ? 0 : new Set(table.map((r) => r[c] || '').filter(ok)).size));
+        const max = Math.max(...n);
+        return max ? n.findIndex((x) => x >= max * 0.6) : -1;
+      };
+      prompt = pick((s) => /[\u3040-\u30ff\u3400-\u9fff]/.test(s), -1);
+      spelling = pick((s) => !isArt(s) && oneWord(bare(splitAlts(s)[0])), prompt);
+      if (prompt < 0 || spelling < 0) { prompt = 0; spelling = 1; }
+    }
+    const article = cols.find((c) => c !== prompt && c !== spelling && body.filter((r) => isArt(r[c])).length > body.length / 2);
+    const rows = body.map((r) => {
+      const s = r[spelling] || '';
+      return [r[prompt] || '', article !== undefined && isArt(r[article]) && s && !ARTICLE.test(s) ? `${r[article]} ${s}` : s];
+    }).filter((r) => r[0] || r[1]);
+    return { prompt, spelling, rows };
+  }
+
+  // 貼り付け欄に入れる形（parseTable で元に戻る）
+  const toTsv = (rows) => rows.map((r) => r.map((c) => (c.startsWith('"') ? `"${c.replace(/"/g, '""')}"` : c)).join('\t')).join('\n');
 
   const splitAlts = (s) => String(s || '').split(/[,、，/／;；]/).map(clean).filter(Boolean);
 
@@ -245,6 +294,11 @@
 
   // 行ごとの指摘。errors は直すか外すまで保存できない。
   function checkRows(rows, lang) {
+    // 行数が多くても遅くならないよう、同じお題・同じ綴りの行を先にまとめておく
+    const byP = new Map(), byS = new Map();
+    const add = (m, k, i) => { if (m.has(k)) m.get(k).push(i); else m.set(k, [i]); };
+    const keys = rows.map((r) => ({ p: JSON.stringify([clean(r.prompt), clean(r.note)]), s: key(r.spelling, lang) }));
+    rows.forEach((r, i) => { if (r.include) { add(byP, keys[i].p, i); add(byS, keys[i].s, i); } });
     return rows.map((r, i) => {
       const errors = [], warnings = [];
       let duplicate = false;
@@ -256,10 +310,10 @@
       if (badAlt) errors.push(`別解「${badAlt}」は1語にしてください`);
       if (lang === 'de' && r.article && /^\p{Ll}/u.test(clean(r.spelling))) warnings.push('名詞は大文字で始めます');
 
-      rows.forEach((o, j) => {
-        if (j === i || !o.include || !clean(r.prompt) || !clean(r.spelling)) return;
-        const sameP = clean(o.prompt) === clean(r.prompt) && clean(o.note) === clean(r.note);
-        const sameS = key(o.spelling, lang) === key(r.spelling, lang);
+      const near = clean(r.prompt) && clean(r.spelling) ? new Set([...(byP.get(keys[i].p) || []), ...(byS.get(keys[i].s) || [])]) : [];
+      [...near].sort((a, b) => a - b).forEach((j) => {
+        if (j === i) return;
+        const sameP = keys[j].p === keys[i].p, sameS = keys[j].s === keys[i].s;
         if (sameP && sameS) {
           if (j < i) { duplicate = true; warnings.push(`${j + 1}行目と重複しています`); }
         } else if (sameP) warnings.push(`${j + 1}行目と同じお題です。語義を足すか、別解にまとめてください`);
@@ -279,7 +333,7 @@
 
   const api = {
     CONFIG, SPECIAL, clean, bare, judge, markDiff, missType, streakBonus, level, shuffle, buildOrder, firstPractice,
-    Round, summarize, parseTable, splitAlts, importRows, checkRows, rowsToWords,
+    Round, summarize, parseTable, decodeText, parseDelimited, pickColumns, toTsv, splitAlts, importRows, checkRows, rowsToWords,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;

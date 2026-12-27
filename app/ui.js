@@ -1,0 +1,512 @@
+// 画面と保存。判定・採点は core.js。
+(function () {
+  'use strict';
+  const C = window.Core, W = window.Words;
+  const $main = document.getElementById('main');
+  const $notice = document.getElementById('notice');
+  const LANG = { en: '英語', de: 'ドイツ語' };
+  // 数字は単語に使わないので、特殊文字の入力キーに割り当てる
+  const KEYS = ['ä', 'ö', 'ü', 'ß', 'Ä', 'Ö', 'Ü'];
+
+  // ---- 保存（このブラウザ内のみ） ----
+  const STORE = 'tsuzuri-uchi.v1';
+  const data = { decks: [], bests: {}, log: [], sel: null };
+  try { Object.assign(data, JSON.parse(localStorage.getItem(STORE) || '{}')); }
+  catch (e) { notice('保存した内容を読み込めませんでした。'); }
+  function save() {
+    try { localStorage.setItem(STORE, JSON.stringify(data)); return true; }
+    catch (e) { notice('このブラウザには保存できません。シークレット表示や空き容量を確認してください。'); return false; }
+  }
+  function notice(t) { $notice.textContent = t; $notice.hidden = !t; }
+
+  // ---- 部品 ----
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k === 'spellcheck' || k === 'autocorrect') { el.setAttribute(k, v ? 'on' : k === 'spellcheck' ? 'false' : 'off'); continue; }
+      if (v == null || v === false) continue;
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k === 'class') el.className = v;
+      else if (k in el && k !== 'list') el[k] = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    el.append(...kids.flat().filter((x) => x != null && x !== false));
+    return el;
+  }
+  const btn = (label, onclick, cls) => h('button', { type: 'button', class: 'btn ' + (cls || ''), onclick }, label);
+
+  let leave = null; // 画面を離れるときの後始末
+  function show(...kids) {
+    if (leave) { leave(); leave = null; }
+    $main.replaceChildren(h('div', { class: 'stack' }, ...kids));
+    window.scrollTo(0, 0);
+    const t = $main.querySelector('h1');
+    if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); }
+  }
+
+  function radios(legend, name, options, value, onpick) {
+    return h('fieldset', null, h('legend', null, legend), h('div', { class: 'opts' }, options.map(([v, label]) =>
+      h('label', { class: 'opt' },
+        h('input', { type: 'radio', name, value: v, checked: v === value, onchange: () => onpick(v) }),
+        h('span', null, label)))));
+  }
+
+  // ---- 選択中の出題セット ----
+  const sel = Object.assign({ lang: 'en', deck: 'std', theme: 'food' }, data.sel);
+  const findDeck = () => data.decks.find((d) => d.id === sel.deck && d.lang === sel.lang);
+  function normalizeSel() {
+    if (sel.deck !== 'std' && !findDeck()) sel.deck = 'std';
+    if (sel.theme !== 'all' && !W.THEMES[sel.theme]) sel.theme = 'food';
+    document.body.dataset.lang = sel.lang;
+  }
+  function currentSet() {
+    const deck = sel.deck !== 'std' && findDeck();
+    if (deck) return { lang: sel.lang, key: `${sel.lang}|${deck.id}`, name: deck.name, words: deck.words };
+    const all = sel.theme === 'all';
+    return {
+      lang: sel.lang, key: `${sel.lang}|std|${sel.theme}`,
+      name: `標準単語帳・${all ? 'すべてのテーマ' : W.THEMES[sel.theme]}`,
+      words: all ? W[sel.lang] : W[sel.lang].filter((w) => w.theme === sel.theme),
+    };
+  }
+
+  // ---- 開始画面 ----
+  function home(focusName) {
+    normalizeSel();
+    const set = currentSet();
+    const isNew = !data.log.some((l) => l.lang === sel.lang && l.done);
+    const pick = (k) => (v) => { sel[k] = v; normalizeSel(); data.sel = { ...sel }; save(); home(k); };
+    const decks = data.decks.filter((d) => d.lang === sel.lang);
+    const best = data.bests[set.key];
+    const count = Math.min(set.words.length, isNew ? 3 : 10);
+
+    show(
+      h('h1', null, '日本語を見て、綴りを打つ'),
+      radios('言語', 'lang', Object.entries(LANG), sel.lang, pick('lang')),
+      radios('単語帳', 'deck', [['std', '標準単語帳'], ...decks.map((d) => [d.id, `${d.name}（${d.words.length}語）`])], sel.deck, pick('deck')),
+      sel.deck === 'std' && radios('テーマ', 'theme', [...Object.entries(W.THEMES), ['all', 'すべて']], sel.theme, pick('theme')),
+      h('div', { class: 'modes' },
+        h('section', { class: 'panel' }, h('h2', null, '練習'),
+          h('p', null, '見本を見ながら1語ずつ打ちます。時間制限はありません。'),
+          h('p', { class: 'sub small' }, isNew
+            ? `はじめは${count}語だけ。${sel.lang === 'de' ? '最後の語で ä・ö・ü・ß の入力も試せます。' : '打ち方を確かめましょう。'}`
+            : `${count}語を出題します。`),
+          h('div', { class: 'row' },
+            btn(`練習する（${count}語）`, () => practice(set, isNew
+              ? C.firstPractice(set.words, set.lang) : C.buildOrder(set.words, set.lang).slice(0, count)), isNew ? 'main' : ''),
+            !isNew && set.words.length > count &&
+              btn(`全${set.words.length}語`, () => practice(set, C.buildOrder(set.words, set.lang))))),
+        h('section', { class: 'panel' }, h('h2', null, 'チャレンジ'),
+          h('p', null, `綴りを思い出して打ちます。${C.CONFIG.roundMs / 1000}秒間、1問${C.CONFIG.questionMs[set.lang] / 1000}秒まで。`),
+          h('p', { class: 'sub small' }, best ? `自己ベスト ${best.score}点` : '自己ベストはまだありません'),
+          btn('チャレンジする', () => challenge(set, false), isNew ? '' : 'main'))));
+    if (focusName) {
+      const r = $main.querySelector(`input[name="${focusName}"]:checked`);
+      if (r) r.focus({ preventScroll: true });
+    }
+  }
+
+  // ---- プレイ画面の共通部 ----
+  const hintOf = (w) => [w.pos, w.note].filter(Boolean).join('／');
+  const withArticle = (w) => (w.article ? `${w.article} ${w.spelling}` : w.spelling);
+  const altText = (w) => (w.alts && w.alts.length ? `別解: ${w.alts.join('、')}` : '');
+
+  function answerBox(lang, onsubmit, oninput) {
+    const input = h('input', {
+      class: 'answer', type: 'text', lang, autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
+      autocorrect: false, 'aria-label': `${LANG[lang]}の綴り`,
+      oninput: () => { input.classList.remove('ng'); if (oninput) oninput(); },
+      onkeydown: (e) => {
+        // 変換確定の Enter は isComposing、または keyCode 229 で届く
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) onsubmit(input.value); return; }
+        if (e.key === 'Escape') { input.value = ''; input.dispatchEvent(new Event('input')); return; }
+        if (lang === 'de' && !e.ctrlKey && !e.altKey && !e.metaKey && /^[1-7]$/.test(e.key)) {
+          e.preventDefault(); insert(KEYS[e.key - 1]);
+        }
+      },
+    });
+    function insert(ch) {
+      if (!input.readOnly) {
+        input.setRangeText(ch, input.selectionStart, input.selectionEnd, 'end');
+        input.dispatchEvent(new Event('input'));
+      }
+      input.focus();
+    }
+    const keys = lang === 'de' && h('div', { class: 'keys', role: 'group', 'aria-label': '特殊文字' }, KEYS.map((ch, i) =>
+      h('button', { type: 'button', 'aria-label': `${ch} を入力（${i + 1}キー）`, onmousedown: (e) => e.preventDefault(), onclick: () => insert(ch) },
+        ch, h('small', null, `${i + 1}キー`))));
+    const wrong = () => { input.classList.remove('ng'); void input.offsetWidth; input.classList.add('ng'); };
+    return { input, keys, wrong };
+  }
+
+  const IME_MSG = '日本語入力がオンになっています。「半角/全角」キーでオフにしてください。';
+  const keyHelp = (lang) => h('p', { class: 'sub small' },
+    'Enter で判定、Esc で消去。', lang === 'de' ? '特殊文字は数字キーかボタンで入ります。名詞は大文字で始め、冠詞は打ちません。' : '');
+
+  // 試遊の指標用の記録
+  function openLog(set, mode) {
+    const l = { t: new Date().toISOString(), lang: set.lang, set: set.name, mode, done: false };
+    data.log.push(l);
+    if (data.log.length > 300) data.log.splice(1, data.log.length - 300); // 初回の記録は残す
+    save();
+    return l;
+  }
+  function closeLog(l, items) {
+    const s = C.summarize(items);
+    Object.assign(l, { done: true, presented: s.presented, correct: s.correct, unanswered: s.unanswered });
+    l.misses = items.filter((i) => i.outcome !== 'correct').map((i) => ({
+      w: i.word.spelling, a: i.first || '', k: i.first ? C.missType(i.word.spelling, i.first) : null,
+      sp: C.SPECIAL.test(i.word.spelling),
+    }));
+    save();
+  }
+
+  // ---- 練習 ----
+  function practice(set, words) {
+    const log = openLog(set, '練習');
+    const items = words.map((word) => ({ word, first: null, outcome: null }));
+    let n = 0;
+    const prompt = h('p', { class: 'prompt' }), hint = h('p', { class: 'hint' });
+    const sample = h('p', { class: 'sample', lang: set.lang }), msg = h('div', { class: 'msg', 'aria-live': 'polite' });
+    const pos = h('b'), bar = h('i');
+    const box = answerBox(set.lang, submit, paint);
+
+    function paint() {
+      const typed = [...C.clean(box.input.value)];
+      const same = (a, b) => (set.lang === 'en' ? a.toLowerCase() === b.toLowerCase() : a === b);
+      const chars = [...items[n].word.spelling];
+      sample.replaceChildren(...chars.map((ch, i) =>
+        h('span', { class: i >= typed.length ? '' : same(ch, typed[i]) ? 'done' : 'bad' }, ch)));
+    }
+    function load() {
+      const w = items[n].word;
+      prompt.textContent = w.prompt; hint.textContent = hintOf(w);
+      pos.textContent = `${n + 1} / ${items.length}`;
+      bar.style.transform = `scaleX(${n / items.length})`;
+      box.input.value = ''; paint(); box.input.focus();
+    }
+    function advance() {
+      if (++n >= items.length) { closeLog(log, items); results(set, '練習', items); } else load();
+    }
+    function submit(text) {
+      const it = items[n], r = C.judge(it.word, text, set.lang);
+      if (r.kind === 'empty') return;
+      if (r.kind === 'ime') { msg.replaceChildren(h('p', { class: 'bad-t' }, IME_MSG)); return; }
+      if (it.first === null) it.first = C.clean(text);
+      if (r.kind === 'wrong') {
+        box.wrong();
+        const k = C.missType(it.word.spelling, text);
+        msg.replaceChildren(h('p', { class: 'bad-t' }, k === 'case' ? '大文字と小文字が見本と違います。'
+          : k === 'special' ? 'ä・ö・ü・ß は、ae や ss では正解になりません。' : '見本と違います。赤い文字を直してください。'));
+        return;
+      }
+      it.outcome = it.first === C.clean(text) ? 'correct' : 'retry';
+      msg.replaceChildren(h('p', { class: 'good' }, '前の語は正解　', h('strong', { lang: set.lang }, withArticle(it.word))),
+        altText(it.word) && h('p', { class: 'sub small' }, altText(it.word)));
+      advance();
+    }
+    show(
+      h('div', { class: 'status' }, h('span', null, `練習　${LANG[set.lang]}・${set.name}`), pos),
+      h('div', { class: 'bar' }, bar),
+      h('div', { class: 'word' }, prompt, hint, sample, box.input, box.keys, msg),
+      h('div', { class: 'row' },
+        btn('この語を飛ばす', () => { items[n].outcome = items[n].first === null ? 'unanswered' : 'wrong'; msg.replaceChildren(); advance(); }),
+        btn('やめる', () => home())),
+      keyHelp(set.lang));
+    load();
+  }
+
+  // ---- チャレンジ ----
+  function challenge(set, immediately) {
+    const round = new C.Round({ words: set.words, lang: set.lang });
+    let log = null, raf = 0, timer = 0, shown = null;
+    const secs = h('b'), score = h('b'), bonusNote = h('span', { class: 'good' });
+    const bar = h('i'), qbar = h('i'), barBox = h('div', { class: 'bar' }, bar), qBox = h('div', { class: 'bar qbar' }, qbar);
+    const prompt = h('p', { class: 'prompt', 'aria-live': 'polite' }), hint = h('p', { class: 'hint' });
+    const msg = h('div', { class: 'msg', 'aria-live': 'polite' });
+    const box = answerBox(set.lang, submit);
+    const now = () => performance.now();
+
+    function begin() {
+      log = openLog(set, 'チャレンジ');
+      round.start(now());
+      msg.replaceChildren();
+      timer = setInterval(frame, 200); // 画面更新が止まっても締切は進める
+      loop();
+    }
+    function loop() { frame(); if (round.phase !== 'done') raf = requestAnimationFrame(loop); }
+    function frame() {
+      if (round.phase === 'done') return;
+      const t = now();
+      round.tick(t);
+      if (round.phase === 'done') { finish(); return; }
+      draw(t);
+    }
+    function draw(t) {
+      const r = round.remaining(t);
+      secs.textContent = (r.round / 1000).toFixed(1);
+      score.textContent = round.score;
+      bar.style.transform = `scaleX(${Math.min(1, r.round / C.CONFIG.roundMs)})`;
+      barBox.classList.toggle('low', r.round < 10000);
+      qbar.style.transform = `scaleX(${r.question / C.CONFIG.questionMs[set.lang]})`;
+      qBox.classList.toggle('low', r.question < 3000);
+      if (round.phase === 'reveal' && !box.input.readOnly) {
+        box.input.readOnly = true; box.input.value = '';
+        msg.replaceChildren(h('p', { class: 'bad-t' }, '時間切れ　正しい綴り '),
+          h('p', null, h('strong', { lang: set.lang }, withArticle(round.current.word))));
+      }
+      if (round.phase === 'question' && shown !== round.current) {
+        if (box.input.readOnly) { box.input.readOnly = false; msg.replaceChildren(); }
+        shown = round.current;
+        prompt.textContent = shown.word.prompt; hint.textContent = hintOf(shown.word);
+        box.input.value = ''; box.input.classList.remove('ng'); box.input.focus();
+      }
+    }
+    function submit(text) {
+      if (round.phase === 'ready') { begin(); return; }
+      const r = round.submit(text, now());
+      if (r.kind === 'ime') msg.replaceChildren(h('p', { class: 'bad-t' }, IME_MSG));
+      if (r.kind === 'wrong') { box.wrong(); msg.replaceChildren(h('p', { class: 'bad-t' }, 'ちがいます。時間内なら打ち直せます。')); }
+      if (r.kind === 'correct') {
+        msg.replaceChildren(h('p', { class: 'good' }, '前の語は正解　', h('strong', { lang: set.lang }, withArticle(r.word)),
+          r.bonus ? `　連続正解で＋${r.bonus / 1000}秒` : ''),
+          altText(r.word) && h('p', { class: 'sub small' }, altText(r.word)));
+        bonusNote.textContent = round.bonus ? `延長 ＋${round.bonus / 1000}秒` : '';
+      }
+      frame();
+    }
+    function finish() {
+      closeLog(log, round.items);
+      const old = data.bests[set.key];
+      const isBest = round.score > 0 && (!old || round.score > old.score);
+      if (isBest) { data.bests[set.key] = { score: round.score, t: log.t }; save(); }
+      results(set, 'チャレンジ', round.items, { score: round.score, isBest, old });
+    }
+
+    show(
+      h('div', { class: 'status' }, h('span', null, '残り ', secs, ' 秒　', bonusNote), h('span', null, score, ' 点')),
+      barBox,
+      h('div', { class: 'word' }, prompt, hint, qBox, box.input, box.keys, msg),
+      h('div', { class: 'row' }, btn('やめる', () => home()), h('span', { class: 'sub small' }, `${LANG[set.lang]}・${set.name}`)),
+      keyHelp(set.lang));
+    leave = () => { cancelAnimationFrame(raf); clearInterval(timer); };
+    if (immediately) begin();
+    else {
+      prompt.textContent = '準備ができたら Enter';
+      hint.textContent = '入力欄で Enter を押すと始まります';
+      secs.textContent = (C.CONFIG.roundMs / 1000).toFixed(1); score.textContent = '0';
+      msg.append(btn('はじめる', () => submit(''), 'main'));
+      box.input.focus();
+    }
+  }
+
+  // ---- 結果・復習 ----
+  const OUT = { correct: ['初回正解', 'good'], retry: ['打ち直して正解', ''], wrong: ['誤答', 'bad-t'], unanswered: ['未回答', 'bad-t'] };
+
+  function results(set, mode, items, ch) {
+    const s = C.summarize(items);
+    const by = new Map(); // 同じ語が複数回出たら、つまずいた回を優先して1行にまとめる
+    items.forEach((i) => { const o = by.get(i.word); if (!o || (o.outcome === 'correct' && i.outcome !== 'correct')) by.set(i.word, i); });
+    const list = [...by.values()].sort((a, b) => (a.outcome === 'correct') - (b.outcome === 'correct'));
+    const chosen = new Set(list.filter((i) => i.outcome !== 'correct').map((i) => i.word));
+    const again = btn('', () => practice(set, list.map((i) => i.word).filter((w) => chosen.has(w))));
+    const sync = () => { again.textContent = `選んだ${chosen.size}語を打ち直す`; again.disabled = !chosen.size; };
+    sync();
+
+    const spellCell = (i) => {
+      const w = i.word, hits = i.first && i.outcome !== 'correct' ? C.markDiff(w.spelling, i.first, set.lang) : null;
+      return h('td', null, h('span', { class: 'spell', lang: set.lang }, w.article ? w.article + ' ' : '',
+        hits ? hits.map((c) => (c.ok ? c.ch : h('mark', null, c.ch))) : w.spelling),
+        altText(w) && h('div', { class: 'sub small' }, altText(w)));
+    };
+    const go = ch ? btn('もう一度チャレンジ', () => challenge(set, true), 'main')
+      : btn('同じ単語帳でチャレンジ', () => challenge(set, false), 'main');
+
+    show(
+      h('h1', null, ch ? (ch.isBest ? '自己ベスト更新' : 'チャレンジの結果') : '練習の結果'),
+      h('p', { class: 'sub' }, `${LANG[set.lang]}・${set.name}`),
+      h('div', { class: 'panel score' },
+        ch && h('div', { class: 'big' }, '得点', h('b', null, ch.score)),
+        h('div', null, '初回正解率', h('b', null, `${Math.round(s.rate * 100)}%`), h('span', { class: 'sub small' }, `${s.correct} / ${s.presented}問`)),
+        h('div', null, '誤答', h('b', null, s.wrong + s.retry), h('span', { class: 'sub small' }, `うち打ち直して正解 ${s.retry}`)),
+        h('div', null, '未回答', h('b', null, s.unanswered)),
+        ch && ch.old && h('div', null, ch.isBest ? '前の自己ベスト' : '自己ベスト', h('b', null, ch.old.score))),
+      h('div', { class: 'row' }, go, again, btn('設定に戻る', () => home())),
+      h('div', { class: 'panel scroll' }, h('table', null,
+        h('thead', null, h('tr', null, ['復習', '日本語', '正しい綴り', '最初の回答', '結果'].map((t) => h('th', { scope: 'col' }, t)))),
+        h('tbody', null, list.map((i) => h('tr', null,
+          h('td', null, h('input', {
+            type: 'checkbox', checked: chosen.has(i.word), 'aria-label': `${i.word.prompt} を打ち直す`,
+            onchange: (e) => { e.target.checked ? chosen.add(i.word) : chosen.delete(i.word); sync(); },
+          })),
+          h('td', null, i.word.prompt, h('div', { class: 'sub small' }, hintOf(i.word))),
+          spellCell(i),
+          h('td', { class: 'spell', lang: set.lang }, i.first || '—'),
+          h('td', { class: 'tag ' + OUT[i.outcome][1] }, OUT[i.outcome][0])))))),
+      list.some((i) => i.first && i.outcome !== 'correct') &&
+        h('p', { class: 'sub small' }, '赤い下線は、最初の回答と合わなかった文字です。'));
+    // 終了間際に押した Enter で結果を飛ばさないよう、少し待ってからボタンに移る
+    const t = setTimeout(() => { if (document.activeElement === $main.querySelector('h1')) go.focus({ preventScroll: true }); }, 1000);
+    leave = () => clearTimeout(t);
+  }
+
+  // ---- 自分の単語帳 ----
+  function decksPage() {
+    show(
+      h('h1', null, '自分の単語帳'),
+      h('p', null, '保存先はこのブラウザの中だけです。閲覧データを消去すると単語帳も消えます。元の表は残しておいてください。'),
+      h('div', { class: 'row' }, btn('表から取り込む', () => importPage(), 'main'), btn('開始画面へ', () => home())),
+      data.decks.length
+        ? h('div', { class: 'panel scroll' }, h('table', null, h('tbody', null, data.decks.map((d) => h('tr', null,
+          h('td', null, h('b', null, d.name), h('div', { class: 'sub small' }, `${LANG[d.lang]}・${d.words.length}語`)),
+          h('td', null, h('div', { class: 'row' },
+            btn('遊ぶ', () => { Object.assign(sel, { lang: d.lang, deck: d.id }); data.sel = { ...sel }; save(); home(); }),
+            btn('編集', () => previewPage({
+              lang: d.lang, name: d.name, id: d.id,
+              rows: d.words.map((w) => ({ include: true, prompt: w.prompt, spelling: w.spelling, note: w.note, alts: w.alts, article: w.article })),
+            })),
+            btn('削除', () => {
+              if (!confirm(`単語帳「${d.name}」（${d.words.length}語）を削除します。元に戻せません。`)) return;
+              data.decks = data.decks.filter((x) => x !== d);
+              delete data.bests[`${d.lang}|${d.id}`];
+              save(); decksPage();
+            }, 'danger'))))))))
+        : h('p', { class: 'panel' }, 'まだ単語帳がありません。Excel や Google スプレッドシートの表を貼り付けて作れます。'));
+  }
+
+  function importPage(draft) {
+    const d = draft || { lang: sel.lang, name: '', text: '' };
+    const err = h('p', { class: 'bad-t', role: 'alert' });
+    const name = h('input', { class: 'text', id: 'dn', type: 'text', value: d.name, maxLength: 40 });
+    const area = h('textarea', { id: 'dt', value: d.text, spellcheck: false, placeholder: d.lang === 'de' ? 'りんご\tApfel\n通り\tStraße' : '灰色\tgray\n借りる\tborrow' });
+    show(
+      h('h1', null, '表から取り込む'),
+      radios('言語', 'dlang', Object.entries(LANG), d.lang, (v) => importPage({ lang: v, name: name.value, text: area.value })),
+      h('div', { class: 'field' }, h('label', { htmlFor: 'dn' }, '単語帳の名前'), name),
+      h('div', { class: 'field' }, h('label', { htmlFor: 'dt' }, '「日本語のお題」「打つ綴り」の2列を貼り付け'), area,
+        h('p', { class: 'sub small' }, '表計算で2列を選んでコピーし、ここに貼り付けてください。綴りは1語ずつです。語義や別解は次の画面で足せます。')),
+      err,
+      h('div', { class: 'row' }, btn('内容を確認する', () => {
+        const rows = C.importRows(area.value, d.lang);
+        if (!name.value.trim()) { err.textContent = '単語帳の名前を入力してください。'; name.focus(); return; }
+        if (!rows.length) { err.textContent = '表を貼り付けてください。'; area.focus(); return; }
+        previewPage({ lang: d.lang, name: name.value.trim(), text: area.value, rows });
+      }, 'main'), btn('やめる', decksPage)));
+  }
+
+  function previewPage(d) {
+    const { lang, rows } = d;
+    const name = h('input', { class: 'text', id: 'pn', type: 'text', value: d.name, maxLength: 40 });
+    const err = h('p', { class: 'bad-t', role: 'alert' });
+    const total = h('p', { class: 'sub' });
+    const trs = [];
+    const text = (r, k, label) => h('input', {
+      class: 'text', type: 'text', value: k === 'alts' ? r.alts.join(', ') : r[k], 'aria-label': label, spellcheck: false,
+      lang: k === 'spelling' || k === 'alts' ? lang : 'ja',
+      oninput: (e) => { r[k] = k === 'alts' ? C.splitAlts(e.target.value) : e.target.value; sync(); },
+    });
+    const body = h('tbody', null, rows.map((r, i) => {
+      const st = h('td', { class: 'st' });
+      const tr = h('tr', null,
+        h('td', null, h('input', { type: 'checkbox', checked: r.include, 'aria-label': `${i + 1}行目を保存する`, onchange: (e) => { r.include = e.target.checked; sync(); } })),
+        h('td', null, i + 1),
+        h('td', null, text(r, 'prompt', `${i + 1}行目 お題`)),
+        h('td', null, text(r, 'spelling', `${i + 1}行目 綴り`)),
+        h('td', null, text(r, 'note', `${i + 1}行目 語義の補足`)),
+        h('td', null, text(r, 'alts', `${i + 1}行目 別解`)),
+        lang === 'de' && h('td', null, h('select', { class: 'text', 'aria-label': `${i + 1}行目 冠詞`, onchange: (e) => { r.article = e.target.value; sync(); } },
+          ['', 'der', 'die', 'das'].map((a) => h('option', { value: a, selected: a === (r.article || '') }, a || '—')))),
+        st);
+      trs.push({ tr, st });
+      return tr;
+    }));
+    let blocked = 0;
+    function sync() {
+      const checks = C.checkRows(rows, lang);
+      blocked = 0;
+      checks.forEach((c, i) => {
+        const on = rows[i].include;
+        if (on && c.errors.length) blocked++;
+        trs[i].tr.className = on ? '' : 'off';
+        trs[i].st.replaceChildren(...c.errors.map((t) => h('div', { class: 'bad-t' }, t)), ...c.warnings.map((t) => h('div', null, t)),
+          ...(on ? [] : [h('div', { class: 'sub' }, '保存しません')]),
+          ...(on && !c.errors.length && !c.warnings.length ? [h('div', { class: 'good' }, 'OK')] : []));
+      });
+      total.textContent = `${rows.length}行のうち${rows.filter((r) => r.include).length}語を保存します。` + (blocked ? `直すか、チェックを外す行が${blocked}行あります。` : '');
+    }
+    function store() {
+      const n = name.value.trim();
+      sync();
+      if (!n) { err.textContent = '単語帳の名前を入力してください。'; name.focus(); return; }
+      if (data.decks.some((x) => x.id !== d.id && x.lang === lang && x.name === n)) { err.textContent = `「${n}」は既にあります。別の名前にしてください。`; name.focus(); return; }
+      if (blocked) { err.textContent = `${blocked}行に直すところがあります。右端の列を確認してください。`; return; }
+      if (!rows.some((r) => r.include)) { err.textContent = '保存する行を1つ以上選んでください。'; return; }
+      const id = d.id || `my${Date.now().toString(36)}`;
+      const deck = { id, lang, name: n, words: C.rowsToWords(rows, id, lang) };
+      const before = data.decks;
+      data.decks = d.id ? before.map((x) => (x.id === id ? deck : x)) : [...before, deck];
+      if (!save()) { data.decks = before; return; }
+      Object.assign(sel, { lang, deck: id }); data.sel = { ...sel }; save();
+      home();
+    }
+    show(
+      h('h1', null, d.id ? '単語帳を編集' : '取り込む内容の確認'),
+      h('div', { class: 'field' }, h('label', { htmlFor: 'pn' }, `単語帳の名前（${LANG[lang]}）`), name),
+      total,
+      h('div', { class: 'panel scroll' }, h('table', { class: 'edit' },
+        h('thead', null, h('tr', null, ['保存', '行', 'お題', '綴り', '語義の補足', '別解（, 区切り）', lang === 'de' && '冠詞', '確認'].filter(Boolean).map((t) => h('th', { scope: 'col' }, t)))), body)),
+      err,
+      h('div', { class: 'row' }, btn('この内容で保存', store, 'main'),
+        btn('お題と綴りの列を入れ替える', () => previewPage({ ...d, name: name.value, rows: rows.map((r) => ({ ...r, prompt: r.spelling, spelling: r.prompt })) })),
+        btn('戻る', () => (d.id ? decksPage() : importPage({ lang, name: name.value, text: d.text })))));
+    sync();
+  }
+
+  // ---- 試遊の記録 ----
+  function logPage() {
+    const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%（${a}/${b}）` : '—');
+    const lines = [];
+    const cards = Object.keys(LANG).map((lang) => {
+      const all = data.log.filter((l) => l.lang === lang);
+      const ch = all.filter((l) => l.mode === 'チャレンジ'), done = ch.filter((l) => l.done);
+      const sum = (k) => done.reduce((a, l) => a + (l[k] || 0), 0);
+      const stuck = {};
+      all.filter((l) => l.done).forEach((l) => (l.misses || []).forEach((m) => {
+        if (m.k === 'special' || (m.sp && !m.a)) stuck[m.w] = (stuck[m.w] || 0) + 1;
+      }));
+      const rows = [
+        ['初回で結果画面まで進んだか', all.length ? (all[0].done ? 'はい' : 'いいえ') : '—'],
+        ['結果画面まで進んだ割合', pct(all.filter((l) => l.done).length, all.length)],
+        ['初回正解率（チャレンジ）', pct(sum('correct'), sum('presented'))],
+        ['未回答の割合（チャレンジ）', pct(sum('unanswered'), sum('presented'))],
+      ];
+      if (lang === 'de') rows.push(['特殊文字で止まった語', Object.entries(stuck).sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w}×${n}`).join('、') || '—']);
+      lines.push(`【${LANG[lang]}】`, ...rows.map((r) => r.join('\t')));
+      return h('section', { class: 'panel scroll' }, h('h2', null, LANG[lang]), h('table', null, h('tbody', null,
+        rows.map(([k, v]) => h('tr', null, h('th', { scope: 'row' }, k), h('td', null, v))))));
+    });
+    const out = h('textarea', { readOnly: true, value: lines.join('\n'), 'aria-label': 'コピー用の記録' });
+    const copied = h('span', { class: 'good', role: 'status' });
+    show(
+      h('h1', null, '試遊の記録'),
+      h('p', null, 'このブラウザで遊んだ分の集計です。外部には送信しません。試遊した人ごとにコピーして集めてください。'),
+      ...cards,
+      h('details', null, h('summary', null, 'コピーされる内容を見る'), out),
+      h('div', { class: 'row' },
+        btn('記録をコピー', async () => {
+          try { await navigator.clipboard.writeText(out.value); copied.textContent = 'コピーしました'; }
+          catch (e) { out.closest('details').open = true; out.select(); copied.textContent = '選択した文字を Ctrl+C でコピーしてください'; }
+        }, 'main'),
+        btn('次の人のために記録を消す', () => {
+          if (!confirm('試遊の記録と自己ベストを消します。自分の単語帳は残ります。元に戻せません。')) return;
+          data.log = []; data.bests = {}; save(); logPage();
+        }, 'danger'),
+        btn('開始画面へ', () => home()), copied));
+  }
+
+  document.getElementById('brand').addEventListener('click', () => home());
+  document.getElementById('nav-decks').addEventListener('click', decksPage);
+  document.getElementById('nav-log').addEventListener('click', logPage);
+  home();
+})();

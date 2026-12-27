@@ -157,12 +157,12 @@
     };
   }
 
-  // 連続正解の目盛り。1段（3問）埋まるごとに +1秒、+2秒、+3秒
+  // 連続正解の目盛り。1段（3問・4問・5問）埋まるごとに +1秒、+2秒、+3秒
   function streakMeter() {
-    const { streakStep: step, bonusSteps } = C.CONFIG;
+    const { bonusSteps } = C.CONFIG;
     const pips = [];
-    const el = h('div', { class: 'meter' }, h('span', null, '連続正解'), bonusSteps.map((ms) => {
-      const own = Array.from({ length: step }, () => h('i'));
+    const el = h('div', { class: 'meter' }, h('span', null, '連続正解'), bonusSteps.map(({ need, ms }) => {
+      const own = Array.from({ length: need }, () => h('i'));
       pips.push(...own);
       return h('span', { class: 'pips' }, own, h('b', null, `＋${ms / 1000}秒`));
     }));
@@ -277,7 +277,7 @@
       const left = end ? Math.max(0, end - (reveal || t)) : ms;
       const q = !end ? limit : reveal ? 0 : Math.max(0, Math.min(qEnd - t, left));
       qbar.style.transform = `scaleX(${q / limit})`;
-      qBox.classList.toggle('low', q < 3000);
+      qBox.classList.toggle('low', q < limit * 0.4);
       if (!reveal) card.move(end ? 1 - (qEnd - t) / limit : 0);
       pos.textContent = (left / 1000).toFixed(1);
       bar.style.transform = `scaleX(${Math.min(1, left / ms)})`;
@@ -400,7 +400,7 @@
       bar.style.transform = `scaleX(${Math.min(1, r.round / C.CONFIG.roundMs)})`;
       barBox.classList.toggle('low', r.round < 10000);
       qbar.style.transform = `scaleX(${r.question / C.CONFIG.questionMs[set.lang]})`;
-      qBox.classList.toggle('low', r.question < 3000);
+      qBox.classList.toggle('low', r.question < C.CONFIG.questionMs[set.lang] * 0.4);
       meter.set(round.streak);
       if (round.phase === 'reveal' && !box.input.readOnly) {
         box.input.readOnly = true; box.input.value = '';

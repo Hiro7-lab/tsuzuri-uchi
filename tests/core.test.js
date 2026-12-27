@@ -57,14 +57,14 @@ test('違いの表示とつまずきの分類', () => {
 const round = (lang = 'en') => { const r = new C.Round({ words: W[lang], lang }); r.start(0); return r; };
 const ok = (r, now) => r.submit(r.current.word.spelling, now);
 
-test('採点: 10点、3連続ごとに+1、+2、+3秒を繰り返す', () => {
+test('採点: 10点、3問で+1秒、続く4問で+2秒、続く5問で+3秒を繰り返す', () => {
   const r = round();
   for (let i = 1; i <= 15; i++) {
     const res = ok(r, i);
-    assert.equal(res.bonus, { 3: 1000, 6: 2000, 9: 3000, 12: 1000, 15: 2000 }[i] || 0, `${i}問目`);
+    assert.equal(res.bonus, { 3: 1000, 7: 2000, 12: 3000, 15: 1000 }[i] || 0, `${i}問目`);
   }
   assert.equal(r.score, 150);
-  assert.equal(r.roundEnd, 69000);
+  assert.equal(r.roundEnd, 67000);
 });
 
 test('誤答すると追加秒数は+1秒からやり直し', () => {
@@ -94,8 +94,8 @@ test('空の送信・日本語入力は回答に数えない', () => {
   assert.equal(r.current.first, null);
 });
 
-test('時間: 1問の上限は英8秒・独10秒、正答表示の間は全体の時計が止まる', () => {
-  for (const [lang, ms] of [['en', 8000], ['de', 10000]]) {
+test('時間: 1問の上限は両言語5秒、正答表示の間は全体の時計が止まる', () => {
+  for (const [lang, ms] of [['en', 5000], ['de', 5000]]) {
     const r = round(lang);
     assert.equal(r.tick(ms - 1), 'question');
     assert.equal(r.tick(ms), 'reveal');
@@ -110,15 +110,15 @@ test('時間: 1問の上限は英8秒・独10秒、正答表示の間は全体�
 test('回答と時間切れが重なっても得点は1度だけ', () => {
   const r = round();
   const w = r.current.word.spelling;
-  assert.equal(r.submit(w, 8000).kind, 'ignored');
-  assert.equal(r.submit(w, 8001).kind, 'ignored');
+  assert.equal(r.submit(w, 5000).kind, 'ignored');
+  assert.equal(r.submit(w, 5001).kind, 'ignored');
   assert.equal(r.score, 0);
 
   const q = round();
   const w2 = q.current.word.spelling;
-  q.submit(w2, 7999);
-  q.submit(w2, 7999); // 二度押し。次の問題への誤答にはなるが加点はされない
-  q.tick(8000);
+  q.submit(w2, 4999);
+  q.submit(w2, 4999); // 二度押し。次の問題への誤答にはなるが加点はされない
+  q.tick(5000);
   assert.equal(q.score, 10);
 });
 
@@ -204,9 +204,9 @@ test('練習: 打ち間違いは目盛りを1つ戻し、追加の回数が減�
   const s = new C.PracticeStreak(), hits = (n) => Array.from({ length: n }, () => s.hit());
   assert.deepEqual(hits(3), [0, 0, 1000]);
   s.miss(); assert.equal(s.count, 2);
-  assert.deepEqual(hits(4), [0, 0, 0, 2000]); // 埋め直した3つ目では追加しない
+  assert.deepEqual(hits(5), [0, 0, 0, 0, 2000]); // 埋め直した3つ目では追加しない
   s.miss(); s.miss();
-  assert.deepEqual(hits(5), [0, 0, 0, 0, 3000]);
+  assert.deepEqual(hits(7), [0, 0, 0, 0, 0, 0, 3000]);
   s.reset();
   assert.deepEqual(hits(3), [0, 0, 1000]);
   for (let i = 0; i < 9; i++) s.miss();

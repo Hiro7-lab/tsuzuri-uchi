@@ -6,10 +6,10 @@
   const CONFIG = {
     roundMs: 60000,
     practiceMs: [60000, 180000], // 練習で選べる長さ
-    questionMs: { en: 8000, de: 10000 },
+    questionMs: { en: 5000, de: 5000 },
     points: 10,
-    streakStep: 3,
-    bonusSteps: [1000, 2000, 3000], // 3問続くごとに順に加算し、最後まで行ったら最初に戻る
+    // 連続正解の段。need 問続くと ms を加算して次の段へ進み、最後まで行ったら最初に戻る
+    bonusSteps: [{ need: 3, ms: 1000 }, { need: 4, ms: 2000 }, { need: 5, ms: 3000 }],
     revealMs: 1500, // 時間切れの正答表示。この間は全体の時計も止める
   };
 
@@ -67,9 +67,15 @@
 
   // 連続正解がこの数になったときに加算する時間
   function streakBonus(streak, cfg) {
-    const { streakStep, bonusSteps } = cfg || CONFIG;
-    if (!streak || streak % streakStep) return 0;
-    return bonusSteps[(streak / streakStep - 1) % bonusSteps.length];
+    const { bonusSteps } = cfg || CONFIG;
+    if (!streak) return 0;
+    const cycle = bonusSteps.reduce((a, b) => a + b.need, 0);
+    let at = (streak - 1) % cycle + 1;
+    for (const { need, ms } of bonusSteps) {
+      if (at <= need) return at === need ? ms : 0;
+      at -= need;
+    }
+    return 0;
   }
 
   // 練習の連続正解。打ち間違いは1つ戻すだけにする。

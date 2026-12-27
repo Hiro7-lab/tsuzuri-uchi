@@ -9,8 +9,7 @@
     questionMs: { en: 8000, de: 10000 },
     points: 10,
     streakStep: 3,
-    bonusMs: 2000,
-    maxBonusMs: 6000,
+    bonusSteps: [1000, 2000, 3000], // 3問続くごとに順に加算し、最後まで行ったら最初に戻る
     revealMs: 1500, // 時間切れの正答表示。この間は全体の時計も止める
   };
 
@@ -64,6 +63,13 @@
     const hit = [long, short].some((m) => fold(s, m) === fold(a, m)) ||
       fold(s, { ...short, ß: 'ss' }) === fold(a, { ...short, ß: 'ss' });
     return hit ? 'special' : null;
+  }
+
+  // 連続正解がこの数になったときに加算する時間
+  function streakBonus(streak, cfg) {
+    const { streakStep, bonusSteps } = cfg || CONFIG;
+    if (!streak || streak % streakStep) return 0;
+    return bonusSteps[(streak / streakStep - 1) % bonusSteps.length];
   }
 
   // 1 = 易しい、2 = 独語の特殊文字／英語の中くらいの長さ、3 = 長い語
@@ -168,11 +174,9 @@
       let bonus = 0;
       if (isFirst) {
         this.streak++;
-        if (this.streak % this.cfg.streakStep === 0) {
-          bonus = Math.min(this.cfg.bonusMs, this.cfg.maxBonusMs - this.bonus);
-          this.bonus += bonus;
-          this.roundEnd += bonus;
-        }
+        bonus = streakBonus(this.streak, this.cfg);
+        this.bonus += bonus;
+        this.roundEnd += bonus;
       }
       const word = it.word;
       this.next(now);
@@ -274,7 +278,7 @@
   }
 
   const api = {
-    CONFIG, SPECIAL, clean, bare, judge, markDiff, missType, level, shuffle, buildOrder, firstPractice,
+    CONFIG, SPECIAL, clean, bare, judge, markDiff, missType, streakBonus, level, shuffle, buildOrder, firstPractice,
     Round, summarize, parseTable, splitAlts, importRows, checkRows, rowsToWords,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

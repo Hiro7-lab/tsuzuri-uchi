@@ -157,6 +157,30 @@
     };
   }
 
+  // 連続正解の目盛り。1段（3問）埋まるごとに +1秒、+2秒、+3秒
+  function streakMeter() {
+    const { streakStep: step, bonusSteps } = C.CONFIG;
+    const pips = [];
+    const el = h('div', { class: 'meter' }, h('span', null, '連続正解'), bonusSteps.map((ms) => {
+      const own = Array.from({ length: step }, () => h('i'));
+      pips.push(...own);
+      return h('span', { class: 'pips' }, own, h('b', null, `＋${ms / 1000}秒`));
+    }));
+    const plus = h('span', { class: 'plus', role: 'status' });
+    return {
+      el, plus,
+      set(streak) {
+        const lit = streak ? (streak - 1) % pips.length + 1 : 0;
+        pips.forEach((p, i) => { p.className = i < lit ? 'on' : ''; });
+      },
+      add(ms) {
+        if (!ms) return;
+        plus.textContent = `＋${ms / 1000}秒`;
+        plus.classList.remove('pop'); void plus.offsetWidth; plus.classList.add('pop');
+      },
+    };
+  }
+
   function answerBox(lang, onsubmit, oninput) {
     const input = h('input', {
       class: 'answer', type: 'text', lang, autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
@@ -214,6 +238,8 @@
     const log = openLog(set, '練習');
     const fresh = (word) => ({ word, first: null, outcome: null });
     const items = words.map(fresh);
+    const meter = ms && streakMeter();
+    let streak = 0;
     let n = 0, end = 0, timer = 0; // 時計は最初の1文字で動き出す
     const card = postcard(set.lang);
     const sample = h('p', { class: 'sample', lang: set.lang }), msg = h('div', { class: 'msg', 'aria-live': 'polite' });
@@ -223,8 +249,8 @@
     function start() { end = performance.now() + ms; timer = setInterval(clock, 100); }
     function clock() {
       const left = end ? Math.max(0, end - performance.now()) : ms;
-      pos.textContent = `残り ${(left / 1000).toFixed(1)} 秒`;
-      bar.style.transform = `scaleX(${left / ms})`;
+      pos.textContent = (left / 1000).toFixed(1);
+      bar.style.transform = `scaleX(${Math.min(1, left / ms)})`;
       bar.parentNode.classList.toggle('low', left < 10000);
       if (!left) finish();
     }
@@ -269,6 +295,7 @@
       if (r.kind === 'ime') { msg.replaceChildren(h('p', { class: 'bad-t' }, IME_MSG)); return; }
       if (it.first === null) it.first = C.clean(text);
       if (r.kind === 'wrong') {
+        streak = 0; if (meter) meter.set(0);
         box.wrong();
         const k = C.missType(it.word.spelling, text);
         msg.replaceChildren(h('p', { class: 'bad-t' }, k === 'case' ? '大文字と小文字が見本と違います。'
@@ -276,6 +303,10 @@
         return;
       }
       it.outcome = it.first === C.clean(text) ? 'correct' : 'retry';
+      if (meter && it.outcome === 'correct') {
+        const add = C.streakBonus(++streak);
+        end += add; meter.set(streak); meter.add(add);
+      }
       card.strike(it.word);
       msg.replaceChildren(h('p', { class: 'good' }, '前の語は正解　', h('strong', { lang: set.lang }, withArticle(it.word))),
         altText(it.word) && h('p', { class: 'sub small' }, altText(it.word)));
@@ -283,12 +314,14 @@
     }
     show(
       h('div', { class: 'stage' },
-        h('div', { class: 'hud' }, h('div', { class: 'status' }, h('span', null, `練習　${LANG[set.lang]}・${set.name}`), pos), h('div', { class: 'bar' }, bar)),
+        h('div', { class: 'hud' }, h('div', { class: 'status' }, ms
+          ? [h('span', null, '残り ', pos, ' 秒', meter.plus), meter.el]
+          : [h('span', null, '選んだ語の打ち直し'), pos]), h('div', { class: 'bar' }, bar)),
         card.scene,
         h('div', { class: 'desk' }, box.input, box.keys, msg)),
       h('div', { class: 'row' },
-        btn('この語を飛ばす', () => { items[n].outcome = items[n].first === null ? 'unanswered' : 'wrong'; msg.replaceChildren(); advance(); }),
-        btn('やめる', () => home())),
+        btn('この語を飛ばす', () => { items[n].outcome = items[n].first === null ? 'unanswered' : 'wrong'; streak = 0; if (meter) meter.set(0); msg.replaceChildren(); advance(); }),
+        btn('やめる', () => home()), h('span', { class: 'sub small' }, `練習　${LANG[set.lang]}・${set.name}`)),
       keyHelp(set.lang),
       ms && h('p', { class: 'sub small' }, '時計は最初の1文字を打つと動き出します。'));
     leave = () => clearInterval(timer);
@@ -300,9 +333,7 @@
     const round = new C.Round({ words: set.words, lang: set.lang });
     let log = null, raf = 0, timer = 0, shown = null;
     const secs = h('b'), score = h('b');
-    const step = C.CONFIG.streakStep, sec = C.CONFIG.bonusMs / 1000, maxSec = C.CONFIG.maxBonusMs / 1000;
-    const pips = Array.from({ length: step }, () => h('i')), meterText = h('span');
-    const meter = h('div', { class: 'meter' }, h('span', null, '連続正解'), h('span', { class: 'pips' }, pips), meterText);
+    const meter = streakMeter();
     const got = [0, 0, 0], counts = got.map(() => h('b', null, '0'));
     const tally = h('div', { class: 'tally' }, LEVELS[set.lang].map((t, i) =>
       h('span', null, h('span', { class: `stamp l${i + 1}` }, pic(S.icon('all'))), t, ' ×', counts[i])),
@@ -336,10 +367,7 @@
       barBox.classList.toggle('low', r.round < 10000);
       qbar.style.transform = `scaleX(${r.question / C.CONFIG.questionMs[set.lang]})`;
       qBox.classList.toggle('low', r.question < 3000);
-      const full = round.bonus >= C.CONFIG.maxBonusMs;
-      const lit = full ? step : round.streak % step;
-      pips.forEach((p, i) => { p.className = i < lit ? 'on' : ''; });
-      meterText.textContent = full ? `延長は上限の＋${maxSec}秒` : `あと${step - lit}問で＋${sec}秒`;
+      meter.set(round.streak);
       if (round.phase === 'reveal' && !box.input.readOnly) {
         box.input.readOnly = true; box.input.value = '';
         msg.replaceChildren(h('p', { class: 'bad-t' }, '時間切れ　正しい綴り ', h('strong', { lang: set.lang }, withArticle(round.current.word))));
@@ -360,7 +388,7 @@
       if (r.kind === 'ime') msg.replaceChildren(h('p', { class: 'bad-t' }, IME_MSG));
       if (r.kind === 'wrong') { box.wrong(); msg.replaceChildren(h('p', { class: 'bad-t' }, 'ちがいます。時間内なら打ち直せます。')); }
       if (r.kind === 'correct') {
-        card.strike(r.word);
+        card.strike(r.word); meter.add(r.bonus);
         const lv = C.level(r.word, set.lang) - 1;
         counts[lv].textContent = ++got[lv];
         msg.replaceChildren(h('p', { class: 'good' }, '前の語は正解　', h('strong', { lang: set.lang }, withArticle(r.word)),
@@ -379,7 +407,7 @@
 
     show(
       h('div', { class: 'stage' },
-        h('div', { class: 'hud' }, h('div', { class: 'status' }, h('span', null, '残り ', secs, ' 秒'), meter), barBox),
+        h('div', { class: 'hud' }, h('div', { class: 'status' }, h('span', null, '残り ', secs, ' 秒', meter.plus), meter.el), barBox),
         card.scene,
         h('div', { class: 'desk' }, box.input, box.keys, msg),
         tally),
@@ -389,7 +417,6 @@
     if (immediately) begin();
     else {
       card.load({ prompt: '準備ができたら Enter', spelling: '', note: 'スペースキーでも始まります' });
-      meterText.textContent = `あと${step}問で＋${sec}秒`;
       box.input.addEventListener('keydown', (e) => { if (e.key === ' ' && round.phase === 'ready') { e.preventDefault(); begin(); } });
       secs.textContent = (C.CONFIG.roundMs / 1000).toFixed(1); score.textContent = '0';
       msg.append(btn('はじめる', () => submit(''), 'main'));

@@ -57,14 +57,22 @@ test('違いの表示とつまずきの分類', () => {
 const round = (lang = 'en') => { const r = new C.Round({ words: W[lang], lang }); r.start(0); return r; };
 const ok = (r, now) => r.submit(r.current.word.spelling, now);
 
-test('採点: 10点、3連続ごとに+2秒、最大+6秒', () => {
+test('採点: 10点、3連続ごとに+1、+2、+3秒を繰り返す', () => {
   const r = round();
   for (let i = 1; i <= 15; i++) {
     const res = ok(r, i);
-    assert.equal(res.bonus, i % 3 === 0 && i <= 9 ? 2000 : 0, `${i}問目`);
+    assert.equal(res.bonus, { 3: 1000, 6: 2000, 9: 3000, 12: 1000, 15: 2000 }[i] || 0, `${i}問目`);
   }
   assert.equal(r.score, 150);
-  assert.equal(r.roundEnd, 66000);
+  assert.equal(r.roundEnd, 69000);
+});
+
+test('誤答すると追加秒数は+1秒からやり直し', () => {
+  const r = round();
+  for (let i = 1; i <= 4; i++) ok(r, i);
+  r.submit('zzz', 5); ok(r, 6);
+  assert.deepEqual([7, 8, 9].map((t) => ok(r, t).bonus), [0, 0, 1000]);
+  assert.equal(r.roundEnd, 62000);
 });
 
 test('採点: 誤答後の再回答は加点するが連続に数えない', () => {

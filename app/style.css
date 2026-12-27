@@ -83,8 +83,12 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 700; }
 .hud .bar i { background: #ffd35c; }
 .hud .bar.low i { background: #ff8a75; }
 .meter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 15px; }
-.pips { display: flex; gap: 5px; }
-.pips i { width: 26px; height: 14px; border: 2px solid #fff; border-radius: 3px; }
+.pips { display: flex; align-items: center; gap: 3px; }
+.meter .pips b { font: 700 15px/1.2 var(--jp); margin-left: 3px; }
+.plus { display: inline-block; margin-left: 10px; color: #ffd35c; font-weight: 700; font-size: 20px; opacity: 0; }
+.plus.pop { animation: plus 1.4s ease-out; }
+@keyframes plus { 0% { opacity: 0; transform: translateY(8px); } 15%, 75% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+.pips i { width: 18px; height: 14px; border: 2px solid #fff; border-radius: 3px; }
 .pips i.on { background: #ffd35c; border-color: #ffd35c; }
 
 .scene { position: relative; height: 262px; overflow: hidden; }

@@ -5,6 +5,7 @@
   // 試遊で調整する値はここだけ。
   const CONFIG = {
     roundMs: 60000,
+    practiceMs: [60000, 180000], // 練習で選べる長さ
     questionMs: { en: 8000, de: 10000 },
     points: 10,
     streakStep: 3,

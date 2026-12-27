@@ -80,7 +80,13 @@
     const pick = (k) => (v) => { sel[k] = v; normalizeSel(); data.sel = { ...sel }; save(); home(k); };
     const decks = data.decks.filter((d) => d.lang === sel.lang);
     const best = data.bests[set.key];
-    const count = Math.min(set.words.length, isNew ? 3 : 10);
+    // 初回は打ち方を試す3語（独語は特殊文字を含む）を先頭に置き、残りを続ける
+    const order = () => {
+      const all = C.buildOrder(set.words, set.lang);
+      if (!isNew) return all;
+      const head = C.firstPractice(set.words, set.lang);
+      return [...head, ...all.filter((w) => !head.includes(w))];
+    };
 
     show(
       h('div', { class: 'scene hero' }, pic(S.back),
@@ -91,15 +97,13 @@
       sel.deck === 'std' && radios('テーマ', 'theme', [...Object.entries(W.THEMES), ['all', 'すべて']], sel.theme, pick('theme'), true),
       h('div', { class: 'modes' },
         h('section', { class: 'panel' }, h('h2', null, '練習'),
-          h('p', null, '見本を見ながら1語ずつ打ちます。時間制限はありません。'),
+          h('p', null, '見本を見ながら、時間いっぱい打ちます。1語ごとの締切はありません。'),
           h('p', { class: 'sub small' }, isNew
-            ? `はじめは${count}語だけ。${sel.lang === 'de' ? '最後の語で ä・ö・ü・ß の入力も試せます。' : '打ち方を確かめましょう。'}`
-            : `${count}語を出題します。`),
+            ? `短い語から始まります。${sel.lang === 'de' ? '3語目で ä・ö・ü・ß の入力も試せます。' : ''}`
+            : '短い語から、少しずつ長い語へ進みます。'),
           h('div', { class: 'row' },
-            btn(`練習する（${count}語）`, () => practice(set, isNew
-              ? C.firstPractice(set.words, set.lang) : C.buildOrder(set.words, set.lang).slice(0, count)), isNew ? 'main' : ''),
-            !isNew && set.words.length > count &&
-              btn(`全${set.words.length}語`, () => practice(set, C.buildOrder(set.words, set.lang))))),
+            C.CONFIG.practiceMs.map((ms, i) =>
+              btn(`練習する（${ms / 1000}秒）`, () => practice(set, order(), ms), isNew && !i ? 'main' : '')))),
         h('section', { class: 'panel' }, h('h2', null, 'チャレンジ'),
           h('p', null, `綴りを思い出して打ちます。${C.CONFIG.roundMs / 1000}秒間、1問${C.CONFIG.questionMs[set.lang] / 1000}秒まで。`),
           h('p', { class: 'sub small' }, best ? `自己ベスト ${best.score}点` : '自己ベストはまだありません'),
@@ -205,14 +209,33 @@
   }
 
   // ---- 練習 ----
-  function practice(set, words) {
+  // ms があれば時間いっぱい出題を続け、なければ words を1度ずつ出す（結果からの打ち直し）。
+  function practice(set, words, ms) {
     const log = openLog(set, '練習');
-    const items = words.map((word) => ({ word, first: null, outcome: null }));
-    let n = 0;
+    const fresh = (word) => ({ word, first: null, outcome: null });
+    const items = words.map(fresh);
+    let n = 0, end = 0, timer = 0; // 時計は最初の1文字で動き出す
     const card = postcard(set.lang);
     const sample = h('p', { class: 'sample', lang: set.lang }), msg = h('div', { class: 'msg', 'aria-live': 'polite' });
     const pos = h('b'), bar = h('i');
-    const box = answerBox(set.lang, submit, paint);
+    const box = answerBox(set.lang, submit, () => { if (ms && !end) start(); paint(); });
+
+    function start() { end = performance.now() + ms; timer = setInterval(clock, 100); }
+    function clock() {
+      const left = end ? Math.max(0, end - performance.now()) : ms;
+      pos.textContent = `残り ${(left / 1000).toFixed(1)} 秒`;
+      bar.style.transform = `scaleX(${left / ms})`;
+      bar.parentNode.classList.toggle('low', left < 10000);
+      if (!left) finish();
+    }
+    function finish() {
+      // 時間切れのとき打っていた語は、誤答を送っていた場合だけ結果に含める
+      const cur = items[n];
+      if (cur && !cur.outcome && cur.first !== null) cur.outcome = 'wrong';
+      const done = items.filter((i) => i.outcome);
+      closeLog(log, done);
+      results(set, '練習', done);
+    }
 
     function paint() {
       const typed = [...C.clean(box.input.value)];
@@ -224,12 +247,21 @@
     function load() {
       const w = items[n].word;
       card.load(w); card.extra.append(sample); card.move(0.5);
-      pos.textContent = `${n + 1} / ${items.length}`;
-      bar.style.transform = `scaleX(${n / items.length})`;
+      if (ms) clock();
+      else {
+        pos.textContent = `${n + 1} / ${items.length}`;
+        bar.style.transform = `scaleX(${n / items.length})`;
+      }
       box.input.value = ''; paint(); box.input.focus();
     }
     function advance() {
-      if (++n >= items.length) { closeLog(log, items); results(set, '練習', items); } else load();
+      n++;
+      if (n >= items.length && ms) {
+        const more = C.shuffle(words);
+        if (more.length > 1 && more[0] === items[n - 1].word) more.push(more.shift());
+        items.push(...more.map(fresh));
+      }
+      if (n >= items.length) finish(); else load();
     }
     function submit(text) {
       const it = items[n], r = C.judge(it.word, text, set.lang);
@@ -257,7 +289,9 @@
       h('div', { class: 'row' },
         btn('この語を飛ばす', () => { items[n].outcome = items[n].first === null ? 'unanswered' : 'wrong'; msg.replaceChildren(); advance(); }),
         btn('やめる', () => home())),
-      keyHelp(set.lang));
+      keyHelp(set.lang),
+      ms && h('p', { class: 'sub small' }, '時計は最初の1文字を打つと動き出します。'));
+    leave = () => clearInterval(timer);
     load();
   }
 

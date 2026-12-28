@@ -218,3 +218,16 @@ test('練習: 打ちかけの判定', () => {
   assert.ok(!C.onTrack(en('gray'), 'gro', 'en') && !C.onTrack(en('gray'), 'grayy', 'en'));
   assert.ok(C.onTrack(de('Straße'), 'Stra', 'de') && !C.onTrack(de('Straße'), 'stra', 'de') && !C.onTrack(de('Straße'), 'Stras', 'de'));
 });
+
+test('打ち間違えた文字だけを消す', () => {
+  const f = (w, a, b, l = 'en') => { const r = C.dropSlip(w, a, b, l); return [r.text, r.removed]; };
+  assert.deepEqual(f(en('gray'), 'gr', 'grx'), ['gr', 'x']);
+  assert.deepEqual(f(en('gray'), 'gr', 'gre'), ['gre', '']);
+  assert.deepEqual(f(en('gray'), 'gray', 'grayy'), ['gray', 'y']);
+  assert.deepEqual(f(en('apple'), 'app', 'axpp'), ['app', 'x']);
+  assert.deepEqual(f(en('apple'), 'apple', 'aple'), ['aple', '']); // 自分で消した
+  assert.deepEqual(f(en('apple'), 'aple', 'aplex'), ['ap', 'lex']);
+  assert.deepEqual(f(en('apple'), '', 'あ'), ['あ', '']);
+  assert.deepEqual(f(de('Apfel'), '', 'a', 'de'), ['', 'a']);
+  assert.deepEqual(f(de('Straße'), 'Stra', 'Straß', 'de'), ['Straß', '']);
+});

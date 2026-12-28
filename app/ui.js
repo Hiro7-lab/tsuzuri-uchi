@@ -17,6 +17,18 @@
     try { localStorage.setItem(STORE, JSON.stringify(data)); return true; }
     catch (e) { notice('このブラウザには保存できません。シークレット表示や空き容量を確認してください。'); return false; }
   }
+
+  // ---- 設定 ----
+  const LIMITS = [3, 5, 7, 10, 15, 20].map((x) => x * 1000);
+  const FIX = { practice: '使う', off: '使わない' }; // 練習だけの機能;
+  const opt = Object.assign({ limit: 5000, practiceLimit: 5000, fix: 'practice' }, data.opt); // limit はチャレンジ用
+  for (const k of ['limit', 'practiceLimit']) if (!LIMITS.includes(opt[k])) opt[k] = 5000;
+  if (!FIX[opt.fix]) opt.fix = 'practice';
+  const applyOpt = () => { C.CONFIG.questionMs = { en: opt.limit, de: opt.limit }; C.CONFIG.practiceQuestionMs = opt.practiceLimit; };
+  applyOpt();
+  // 条件が違う得点は比べられないので、自己ベストはチャレンジの制限時間ごとに分ける
+  const bestKey = (set) => set.key + (opt.limit === 5000 ? '' : `|${opt.limit / 1000}s`);
+
   function notice(t) { $notice.textContent = t; $notice.hidden = !t; }
 
   // ---- 部品 ----
@@ -79,7 +91,7 @@
     const isNew = !data.log.some((l) => l.lang === sel.lang && l.done);
     const pick = (k) => (v) => { sel[k] = v; normalizeSel(); data.sel = { ...sel }; save(); home(k); };
     const decks = data.decks.filter((d) => d.lang === sel.lang);
-    const best = data.bests[set.key];
+    const best = data.bests[bestKey(set)];
     // 初回は打ち方を試す3語（独語は特殊文字を含む）を先頭に置き、残りを続ける
     const order = () => {
       const all = C.buildOrder(set.words, set.lang);
@@ -97,7 +109,7 @@
       sel.deck === 'std' && radios('テーマ', 'theme', [...Object.entries(W.THEMES), ['all', 'すべて']], sel.theme, pick('theme'), true),
       h('div', { class: 'modes' },
         h('section', { class: 'panel' }, h('h2', null, '練習'),
-          h('p', null, `見本を見ながら、時間いっぱい打ちます。1語${C.CONFIG.questionMs[set.lang] / 1000}秒まで。`),
+          h('p', null, `見本を見ながら、時間いっぱい打ちます。1語${C.CONFIG.practiceQuestionMs / 1000}秒まで。`),
           h('p', { class: 'sub small' }, isNew
             ? `短い語から始まります。${sel.lang === 'de' ? '3語目で ä・ö・ü・ß の入力も試せます。' : ''}`
             : '短い語から、少しずつ長い語へ進みます。'),
@@ -185,7 +197,9 @@
     const input = h('input', {
       class: 'answer', type: 'text', lang, autocomplete: 'off', autocapitalize: 'off', spellcheck: false,
       autocorrect: false, 'aria-label': `${LANG[lang]}の綴り`,
-      oninput: () => { input.classList.remove('ng'); if (oninput) oninput(); },
+      // 変換中の文字はまだ確定していないので、確定してから見る
+      oninput: (e) => { input.classList.remove('ng'); if (oninput && !e.isComposing) oninput(); },
+      oncompositionend: () => { if (oninput) oninput(); },
       onkeydown: (e) => {
         // 変換確定の Enter は isComposing、または keyCode 229 で届く
         if (e.isComposing || e.keyCode === 229) return;
@@ -207,8 +221,21 @@
       h('button', { type: 'button', 'aria-label': `${ch} を入力（${i + 1}キー）`, onmousedown: (e) => e.preventDefault(), onclick: () => insert(ch) },
         ch, h('small', null, `${i + 1}キー`))));
     const wrong = () => { input.classList.remove('ng'); void input.offsetWidth; input.classList.add('ng'); };
-    return { input, keys, wrong };
+    // 打ち間違えた文字だけを消し、消した文字を返す
+    let last = '';
+    const fix = (word) => {
+      const text = input.value, r = C.dropSlip(word, last, text, lang);
+      if (r.removed) {
+        const at = Math.max(0, input.selectionStart - (text.length - r.text.length));
+        input.value = r.text; input.setSelectionRange(at, at); wrong();
+      }
+      last = r.text;
+      return r.removed;
+    };
+    const clear = () => { input.value = ''; last = ''; };
+    return { input, keys, wrong, fix, clear };
   }
+  const slipMsg = (ch, lang) => h('p', { class: 'bad-t' }, '「', h('span', { lang }, ch), '」は違うので消しました。');
 
   const IME_MSG = '日本語入力がオンになっています。「半角/全角」キーでオフにしてください。';
   const keyHelp = (lang) => h('p', { class: 'sub small' },
@@ -239,7 +266,7 @@
     const fresh = (word) => ({ word, first: null, outcome: null });
     const items = words.map(fresh);
     const meter = ms && streakMeter();
-    const streak = new C.PracticeStreak(), limit = C.CONFIG.questionMs[set.lang];
+    const streak = new C.PracticeStreak(), limit = C.CONFIG.practiceQuestionMs;
     let n = 0, end = 0, timer = 0, raf = 0; // 時計は最初の1文字で動き出す
     let qEnd = 0, reveal = 0, slipped = false; // 1語の締切、正答表示の終わり、今の入力の打ち間違いを数えたか
     const card = postcard(set.lang);
@@ -256,6 +283,11 @@
     function lose(all) { if (all) streak.reset(); else streak.miss(); if (meter) meter.set(streak.count); }
     // 打ち間違えた瞬間に1度だけ数える。消して合う状態に戻したら、次の間違いをまた数える
     function watch() {
+      if (opt.fix !== 'off') {
+        const ch = box.fix(items[n].word);
+        if (ch) { lose(); msg.replaceChildren(slipMsg(ch, set.lang)); }
+        return;
+      }
       const t = C.clean(box.input.value);
       const slip = !!t && C.judge(items[n].word, t, set.lang).kind !== 'ime' && !C.onTrack(items[n].word, t, set.lang);
       if (slip && !slipped) lose();
@@ -266,7 +298,7 @@
       it.outcome = it.first === null ? 'unanswered' : 'wrong';
       lose(true);
       reveal = performance.now() + C.CONFIG.revealMs; end += C.CONFIG.revealMs;
-      box.input.readOnly = true; box.input.value = ''; paint();
+      box.input.readOnly = true; box.clear(); paint();
       card.el.classList.add('late'); card.move(1);
       msg.replaceChildren(h('p', { class: 'bad-t' }, '時間切れ　正しい綴り ', h('strong', { lang: set.lang }, withArticle(it.word))));
     }
@@ -311,7 +343,7 @@
         pos.textContent = `${n + 1} / ${items.length}`;
         bar.style.transform = `scaleX(${n / items.length})`;
       }
-      box.input.value = ''; paint(); box.input.focus();
+      box.clear(); paint(); box.input.focus();
     }
     function advance() {
       n++;
@@ -403,7 +435,7 @@
       qBox.classList.toggle('low', r.question < C.CONFIG.questionMs[set.lang] * 0.4);
       meter.set(round.streak);
       if (round.phase === 'reveal' && !box.input.readOnly) {
-        box.input.readOnly = true; box.input.value = '';
+        box.input.readOnly = true; box.clear();
         msg.replaceChildren(h('p', { class: 'bad-t' }, '時間切れ　正しい綴り ', h('strong', { lang: set.lang }, withArticle(round.current.word))));
         card.extra.replaceChildren(h('b', null, withArticle(round.current.word)));
         card.el.classList.add('late'); card.move(1);
@@ -412,7 +444,7 @@
         if (box.input.readOnly) { box.input.readOnly = false; msg.replaceChildren(); }
         shown = round.current;
         card.load(shown.word); card.extra.append(qBox);
-        box.input.value = ''; box.input.classList.remove('ng'); box.input.focus();
+        box.clear(); box.input.classList.remove('ng'); box.input.focus();
       }
       if (round.phase === 'question') card.move(1 - (round.questionEnd - t) / C.CONFIG.questionMs[set.lang]);
     }
@@ -433,9 +465,9 @@
     }
     function finish() {
       closeLog(log, round.items);
-      const old = data.bests[set.key];
+      const old = data.bests[bestKey(set)];
       const isBest = round.score > 0 && (!old || round.score > old.score);
-      if (isBest) { data.bests[set.key] = { score: round.score, t: log.t }; save(); }
+      if (isBest) { data.bests[bestKey(set)] = { score: round.score, t: log.t }; save(); }
       results(set, 'チャレンジ', round.items, { score: round.score, isBest, old });
     }
 
@@ -498,7 +530,7 @@
         h('div', null, '誤答', h('b', null, s.wrong + s.retry), h('span', { class: 'sub small' }, `うち打ち直して正解 ${s.retry}`)),
         h('div', null, '未回答', h('b', null, s.unanswered)),
         ch && ch.old && h('div', null, ch.isBest ? '前の自己ベスト' : '自己ベスト', h('b', null, ch.old.score))),
-      h('div', { class: 'row' }, go, again, btn('設定に戻る', () => home())),
+      h('div', { class: 'row' }, go, again, btn('開始画面へ', () => home())),
       h('div', { class: 'panel scroll' }, h('table', null,
         h('thead', null, h('tr', null, ['復習', '日本語', '正しい綴り', '最初の回答', '結果'].map((t) => h('th', { scope: 'col' }, t)))),
         h('tbody', null, list.map((i) => h('tr', null,
@@ -535,7 +567,8 @@
             btn('削除', () => {
               if (!confirm(`単語帳「${d.name}」（${d.words.length}語）を削除します。元に戻せません。`)) return;
               data.decks = data.decks.filter((x) => x !== d);
-              delete data.bests[`${d.lang}|${d.id}`];
+              const k = `${d.lang}|${d.id}`;
+              Object.keys(data.bests).forEach((x) => { if (x === k || x.startsWith(k + '|')) delete data.bests[x]; });
               save(); decksPage();
             }, 'danger'))))))))
         : h('p', { class: 'panel' }, 'まだ単語帳がありません。Excel や CSV のファイルを選ぶか、表を貼り付けて作れます。'));
@@ -714,6 +747,27 @@
         btn('開始画面へ', () => home()), copied));
   }
 
+  // ---- 設定画面 ----
+  function optPage(focusName) {
+    const pick = (k) => (v) => { opt[k] = v; data.opt = { ...opt }; applyOpt(); save(); optPage(k); };
+    show(
+      h('h1', null, '設定'),
+      h('p', null, '選ぶとすぐに保存され、次に始める練習とチャレンジから使われます。'),
+      h('section', { class: 'panel stack' },
+        h('h2', null, '1語あたりの制限時間'),
+        [['練習', 'practiceLimit'], ['チャレンジ', 'limit']].map(([t, k]) =>
+          radios(t, k, LIMITS.map((ms) => [ms, `${ms / 1000}秒`]), opt[k], pick(k))),
+        h('p', { class: 'sub small' }, '結果画面からの打ち直しには制限時間がありません。')),
+      h('section', { class: 'panel stack' },
+        radios('打ち間違えた文字を自動で消す（練習のみ）', 'fix', Object.entries(FIX), opt.fix, pick('fix')),
+        h('p', { class: 'sub small' }, '違う文字を打つと、その文字だけが消えます。続けて正しい文字を打てます。チャレンジでは消えません。')),
+      h('p', { class: 'sub small' }, '自己ベストは、チャレンジの制限時間ごとに分けて残します。'),
+      h('div', { class: 'row' }, btn('開始画面へ', () => home(), 'main')));
+    const r = typeof focusName === 'string' && $main.querySelector(`input[name="${focusName}"]:checked`);
+    if (r) r.focus({ preventScroll: true });
+  }
+
+  document.getElementById('nav-opt').addEventListener('click', () => optPage());
   document.getElementById('brand').addEventListener('click', () => home());
   document.getElementById('nav-decks').addEventListener('click', decksPage);
   document.getElementById('nav-log').addEventListener('click', logPage);

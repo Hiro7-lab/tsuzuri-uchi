@@ -6,7 +6,8 @@
   const CONFIG = {
     roundMs: 60000,
     practiceMs: [60000, 180000], // 練習で選べる長さ
-    questionMs: { en: 5000, de: 5000 },
+    questionMs: { en: 5000, de: 5000 }, // チャレンジの1語の締切
+    practiceQuestionMs: 5000, // 練習の1語の締切
     points: 10,
     // 連続正解の段。need 問続くと ms を加算して次の段へ進み、最後まで行ったら最初に戻る
     bonusSteps: [{ need: 3, ms: 1000 }, { need: 4, ms: 2000 }, { need: 5, ms: 3000 }],
@@ -95,6 +96,21 @@
   function onTrack(word, text, lang) {
     const t = key(text, lang);
     return accepted(word).some((a) => key(a, lang).startsWith(t));
+  }
+
+  // 打ち間違えた文字だけを取り除く。prev は直前の入力。
+  // 文字を消した結果ずれただけの場合や、日本語入力のときは何もしない。
+  function dropSlip(word, prev, text, lang) {
+    const keep = { text, removed: '' };
+    if (text.length <= prev.length || judge(word, text, lang).kind === 'ime' || onTrack(word, text, lang)) return keep;
+    if (onTrack(word, prev, lang)) {
+      let i = 0;
+      while (i < prev.length && prev[i] === text[i]) i++;
+      return { text: prev, removed: text.slice(i, i + text.length - prev.length) };
+    }
+    let n = text.length;
+    while (n && !onTrack(word, text.slice(0, n), lang)) n--;
+    return { text: text.slice(0, n), removed: text.slice(n) };
   }
 
   // 1 = 易しい、2 = 独語の特殊文字／英語の中くらいの長さ、3 = 長い語
@@ -357,7 +373,7 @@
   }
 
   const api = {
-    CONFIG, SPECIAL, clean, bare, judge, markDiff, missType, streakBonus, PracticeStreak, onTrack, level, shuffle, buildOrder, firstPractice,
+    CONFIG, SPECIAL, clean, bare, judge, markDiff, missType, streakBonus, PracticeStreak, onTrack, dropSlip, level, shuffle, buildOrder, firstPractice,
     Round, summarize, parseTable, decodeText, parseDelimited, pickColumns, toTsv, splitAlts, importRows, checkRows, rowsToWords,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

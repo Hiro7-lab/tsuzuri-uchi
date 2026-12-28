@@ -8,7 +8,8 @@
     practiceMs: [60000, 180000], // 練習で選べる長さ
     questionMs: { en: 5000, de: 5000 }, // チャレンジの1語の締切
     practiceQuestionMs: 5000, // 練習の1語の締切
-    points: 10,
+    points: 10, // チャレンジの1語の得点
+    practicePoints: [{ max: 5, pt: 1 }, { max: 7, pt: 2 }, { max: Infinity, pt: 3 }], // 練習の得点。綴りの字数で決める
     // 連続正解の段。need 問続くと ms を加算して次の段へ進み、最後まで行ったら最初に戻る
     bonusSteps: [{ need: 3, ms: 1000 }, { need: 4, ms: 2000 }, { need: 5, ms: 3000 }],
     revealMs: 1500, // 時間切れの正答表示。この間は全体の時計も止める
@@ -240,6 +241,14 @@
     };
   }
 
+  // 練習の得点。答えられた語（打ち直しての正解も含む）を字数の段ごとに数える
+  function practiceScore(items, cfg) {
+    const steps = (cfg || CONFIG).practicePoints.map((s) => ({ ...s, n: 0 }));
+    items.filter((i) => i.outcome === 'correct' || i.outcome === 'retry')
+      .forEach((i) => { steps.find((s) => [...i.word.spelling].length <= s.max).n++; });
+    return { total: steps.reduce((a, s) => a + s.pt * s.n, 0), steps };
+  }
+
   // ---- 取り込み ----
 
   // Excel / Google スプレッドシートの貼り付け（タブ区切り、"..." 囲みあり）
@@ -374,7 +383,7 @@
 
   const api = {
     CONFIG, SPECIAL, clean, bare, judge, markDiff, missType, streakBonus, PracticeStreak, onTrack, dropSlip, level, shuffle, buildOrder, firstPractice,
-    Round, summarize, parseTable, decodeText, parseDelimited, pickColumns, toTsv, splitAlts, importRows, checkRows, rowsToWords,
+    Round, summarize, practiceScore, parseTable, decodeText, parseDelimited, pickColumns, toTsv, splitAlts, importRows, checkRows, rowsToWords,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;

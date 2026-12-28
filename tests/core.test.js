@@ -231,3 +231,10 @@ test('打ち間違えた文字だけを消す', () => {
   assert.deepEqual(f(de('Apfel'), '', 'a', 'de'), ['', 'a']);
   assert.deepEqual(f(de('Straße'), 'Stra', 'Straß', 'de'), ['Straß', '']);
 });
+
+test('練習の得点: 字数で1〜3点、答えられた語だけ数える', () => {
+  const it = (spelling, outcome) => ({ word: { spelling }, outcome });
+  const r = C.practiceScore([it('apple', 'correct'), it('orange', 'retry'), it('Straßen', 'correct'), it('umbrella', 'correct'), it('strawberry', 'wrong'), it('onion', 'unanswered')]);
+  assert.equal(r.total, 1 + 2 + 2 + 3);
+  assert.deepEqual(r.steps.map((s) => s.n), [1, 2, 1]);
+});

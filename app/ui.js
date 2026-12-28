@@ -322,7 +322,7 @@
       if (cur && !cur.outcome && cur.first !== null) cur.outcome = 'wrong';
       const done = items.filter((i) => i.outcome);
       closeLog(log, done);
-      results(set, '練習', done);
+      results(set, '練習', done, null, ms);
     }
 
     function paint() {
@@ -493,8 +493,10 @@
   // ---- 結果・復習 ----
   const OUT = { correct: ['初回正解', 'good'], retry: ['打ち直して正解', ''], wrong: ['誤答', 'bad-t'], unanswered: ['未回答', 'bad-t'] };
 
-  function results(set, mode, items, ch) {
-    const s = C.summarize(items);
+  // timed: 時間制の練習。答えられた語（打ち直しての正解も含む）の字数で点数を付ける
+  function results(set, mode, items, ch, timed) {
+    const s = C.summarize(items), answered = s.correct + s.retry, pt = timed && C.practiceScore(items);
+    const ptLabel = (st, i) => (st[i].max === Infinity ? `${st[i - 1].max + 1}字以上` : i ? `${st[i - 1].max + 1}〜${st[i].max}字` : `${st[i].max}字まで`);
     const by = new Map(); // 同じ語が複数回出たら、つまずいた回を優先して1行にまとめる
     items.forEach((i) => { const o = by.get(i.word); if (!o || (o.outcome === 'correct' && i.outcome !== 'correct')) by.set(i.word, i); });
     const list = [...by.values()].sort((a, b) => (a.outcome === 'correct') - (b.outcome === 'correct'));
@@ -513,7 +515,8 @@
       : btn('同じ単語帳でチャレンジ', () => challenge(set, false), 'main');
 
     const stamps = [1, 2, 3].map((l) => items.filter((i) => /correct|retry/.test(i.outcome) && C.level(i.word, set.lang) === l).length);
-    const word = !(s.correct + s.retry) ? 'まずは練習で綴りを確かめましょう。'
+    const word = !answered ? 'まずは練習で綴りを確かめましょう。'
+      : timed ? `${timed / 1000}秒の練習で、${answered}語に答えられました。`
       : s.rate >= 0.9 ? 'ほぼ一度で書けています。長い語の多いテーマにも挑戦できます。'
         : s.rate >= 0.6 ? '半分以上を一度で書けました。残りを打ち直せば、さらに伸びます。'
           : s.unanswered > s.wrong + s.retry ? '思い出すのに時間がかかっています。下の語を打ち直すと早くなります。'
@@ -526,6 +529,9 @@
         h('span', null, h('span', { class: `stamp l${i + 1}` }, pic(S.icon('all'))), t, ' ×', h('b', null, stamps[i])))),
       h('div', { class: 'panel score' },
         ch && h('div', { class: 'big' }, '得点', h('b', null, ch.score)),
+        pt && h('div', { class: 'big' }, '得点', h('b', null, pt.total)),
+        pt && h('div', null, '答えられた語', h('b', null, answered), pt.steps.map((x, i) =>
+          h('div', { class: 'sub small' }, `${ptLabel(pt.steps, i)}　${x.pt}点×${x.n}`))),
         h('div', null, '初回正解率', h('b', null, `${Math.round(s.rate * 100)}%`), h('span', { class: 'sub small' }, `${s.correct} / ${s.presented}問`)),
         h('div', null, '誤答', h('b', null, s.wrong + s.retry), h('span', { class: 'sub small' }, `うち打ち直して正解 ${s.retry}`)),
         h('div', null, '未回答', h('b', null, s.unanswered)),
